@@ -40,6 +40,12 @@ enum RelationshipStatus {
   INACTIVE
 }
 
+enum EnrollmentPaymentConfirmation {
+  PENDING_PAYMENT
+  CONFIRMED
+  PAYMENT_REVIEW
+}
+
 enum LearningUnitStatus {
   DRAFT
   ACTIVE
@@ -494,6 +500,8 @@ model CourseEnrollment {
   source                           String             @default("MANUAL") @db.VarChar(80)
   externalReference                String?            @map("external_reference") @db.VarChar(420)
   status                           RelationshipStatus @default(ACTIVE)
+  paymentConfirmation              EnrollmentPaymentConfirmation? @map("payment_confirmation")
+  paymentObservedAt                DateTime? @map("payment_observed_at") @db.Timestamptz(3)
   lastSyncedAt                     DateTime?          @map("last_synced_at") @db.Timestamptz(3)
   financialProjectionVersion       BigInt             @default(1) @map("financial_projection_version")
   financialProjectionEffectiveFrom DateTime           @default(now()) @map("financial_projection_effective_from") @db.Timestamptz(3)
@@ -509,6 +517,7 @@ model CourseEnrollment {
   @@unique([tenantId, source, externalReference])
   @@index([tenantId, courseId, status, studentId])
   @@index([tenantId, studentId, status, courseId])
+  @@index([tenantId, paymentConfirmation, id])
   @@map("course_enrollments")
 }
 

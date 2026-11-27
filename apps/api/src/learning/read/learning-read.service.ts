@@ -229,7 +229,8 @@ export class LearningReadService {
           courseId: courseSubject.courseId,
           status: 'ACTIVE',
         },
-        select: { tenantId: true, courseId: true, status: true },
+        select: { tenantId: true, courseId: true, status: true, paymentConfirmation: true },
+        orderBy: { paymentConfirmation: { sort: 'asc', nulls: 'last' } },
       }),
       this.prisma.studentSubjectEnrollment.findFirst({
         where: {
@@ -252,7 +253,7 @@ export class LearningReadService {
       courseSubject,
       eligibility,
     );
-    if (!allowed) this.deny();
+    if (!allowed || courseEnrollment?.paymentConfirmation === 'PENDING_PAYMENT') this.deny();
     if (
       courseSubject.course.academicYear.status !== 'ACTIVE' ||
       courseSubject.course.status !== 'ACTIVE' ||

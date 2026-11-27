@@ -6,6 +6,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { EnrollmentPaymentConfirmationService } from './enrollment-payment-confirmation.service';
+import { withoutPendingEnrollmentPayment } from './enrollment-payment-access';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   canonicalStudentNationalId,
@@ -155,6 +157,7 @@ export class AcademicService {
     private readonly financialProjectionConfig: FinancialProjectionConfigService,
     private readonly financialProjectionOutbox: FinancialProjectionOutboxService,
     private readonly commandIdempotency: CommandIdempotencyService,
+    private readonly enrollmentPayment: EnrollmentPaymentConfirmationService,
   ) {}
 
   async currentTenant(context: AcademicRequestContext): Promise<object> {
@@ -1123,10 +1126,30 @@ export class AcademicService {
       select: { id: true },
     });
     if (sourceEnrollment) this.sourceManagedEnrollmentConflict();
+    const paymentConfirmation = this.enrollmentPayment.initial(scope.tenantId, course.academicYearId);
     const record = await this.write(() =>
       this.prisma.$transaction(async (tx) => {
+        if (paymentConfirmation) {
+          const sameYear = await tx.courseEnrollment.findFirst({
+            where: {
+              tenantId: scope.tenantId,
+              studentId: student.id,
+              status: 'ACTIVE',
+              course: { academicYearId: course.academicYearId },
+            },
+            select: { id: true },
+          });
+          if (sameYear) {
+            throw new ConflictException('El alumno ya tiene una matrícula en ese año. Revisa su curso antes de agregar otra.');
+          }
+        }
         const enrollment = await tx.courseEnrollment.create({
-          data: { tenantId: scope.tenantId, source: MANUAL_SOURCE, ...input },
+          data: {
+            tenantId: scope.tenantId,
+            source: MANUAL_SOURCE,
+            paymentConfirmation,
+            ...input,
+          },
           include: financialProjectionEnrollmentInclude,
         });
         if (this.financialProjectionConfig.enabled()) {
@@ -1137,7 +1160,7 @@ export class AcademicService {
           );
         }
         return enrollment;
-      }),
+      }, paymentConfirmation ? { isolationLevel: 'Serializable' } : {}),
     );
     await this.recordAudit(
       context,
@@ -1220,6 +1243,7 @@ export class AcademicService {
                 source: MANUAL_SOURCE,
                 studentId: student.id,
                 courseId: input.courseId,
+                paymentConfirmation: this.enrollmentPayment.initial(scope.tenantId, course.academicYearId),
               },
               include: financialProjectionEnrollmentInclude,
             });
@@ -1611,6 +1635,13 @@ export class AcademicService {
                 targetCourseId ? [targetCourseId] : [],
               ),
             ];
+            const awaitingPayment = this.enrollmentPayment.initial(
+              scope.tenantId,
+              input.targetAcademicYearId,
+            );
+            if (awaitingPayment && !input.draftRevision) {
+              throw new ConflictException('Guarda el borrador antes de preparar el padrón sujeto a pago.');
+            }
             const activeDestinationEnrollments =
               await tx.courseEnrollment.findMany({
                 where: {
@@ -1623,7 +1654,7 @@ export class AcademicService {
                     : { courseId: { in: targetIds } }),
                   status: 'ACTIVE',
                 },
-                select: { studentId: true, courseId: true },
+                select: { studentId: true, courseId: true, paymentConfirmation: true },
               });
             const existingByStudent = new Map<string, string[]>();
             for (const enrollment of activeDestinationEnrollments) {
@@ -1671,6 +1702,21 @@ export class AcademicService {
               throw new BadRequestException(
                 'Assign at least one student to a destination course before confirming.',
               );
+            }
+
+            if (
+              !prepareOnly &&
+              (awaitingPayment || activeDestinationEnrollments.some(({ paymentConfirmation }) => paymentConfirmation))
+            ) {
+              const settled = new Set(activeDestinationEnrollments
+                .filter(({ paymentConfirmation }) => paymentConfirmation === 'CONFIRMED')
+                .map(({ studentId }) => studentId));
+              if (movable.some(({ enrollment }) => !settled.has(enrollment.studentId))) {
+                throw new ConflictException({
+                  code: 'COURSE_ROLLOVER_PAYMENT_PENDING',
+                  message: 'Aún quedan matrículas de destino sin pago confirmado. Conserva el padrón de origen.',
+                });
+              }
             }
 
             const completedAt = new Date();
@@ -1754,6 +1800,7 @@ export class AcademicService {
                   studentId: enrollment.studentId,
                   courseId: targetCourseId,
                   source: MANUAL_SOURCE,
+                  paymentConfirmation: awaitingPayment,
                 })),
               });
               createdCount += created.count;
@@ -1941,6 +1988,9 @@ export class AcademicService {
       items: visible.map((record) => ({
         enrollmentId: record.id,
         sourceManaged: isSourceManagedEnrollment(record),
+        ...(record.paymentConfirmation
+          ? { paymentConfirmation: record.paymentConfirmation }
+          : {}),
         student: mapStudent(record.student) as CourseRosterItem['student'],
       })),
       nextCursor: hasMore ? (visible.at(-1)?.id ?? null) : null,
@@ -2409,6 +2459,7 @@ export class AcademicService {
       where: {
         tenantId: scope.tenantId,
         status: 'ACTIVE',
+        course: withoutPendingEnrollmentPayment(studentId),
         OR: [
           {
             defaultForCourse: true,

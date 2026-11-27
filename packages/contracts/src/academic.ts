@@ -311,6 +311,12 @@ export const courseSubjectListQuerySchema = cursorQuerySchema.extend({
   status: courseSubjectStatusSchema.optional(),
 });
 
+export const enrollmentPaymentConfirmationSchema = z.enum([
+  'PENDING_PAYMENT',
+  'CONFIRMED',
+  'PAYMENT_REVIEW',
+]);
+
 export const courseEnrollmentSchema = z
   .object({
     id: opaqueIdSchema,
@@ -319,6 +325,7 @@ export const courseEnrollmentSchema = z
     source: z.string().min(1).max(80),
     externalReference: z.string().min(1).max(420).nullable(),
     status: relationshipStatusSchema,
+    paymentConfirmation: enrollmentPaymentConfirmationSchema.nullable().optional(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
   })
@@ -491,6 +498,7 @@ export const courseRosterItemSchema = z
   .object({
     enrollmentId: opaqueIdSchema,
     sourceManaged: z.boolean(),
+    paymentConfirmation: enrollmentPaymentConfirmationSchema.nullable().optional(),
     student: studentSchema,
   })
   .strict();

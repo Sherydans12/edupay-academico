@@ -95,6 +95,9 @@ export const mapCourseEnrollment = (record: CourseEnrollment): object => ({
   source: record.source,
   externalReference: record.externalReference,
   status: record.status,
+  ...(record.paymentConfirmation
+    ? { paymentConfirmation: record.paymentConfirmation }
+    : {}),
   createdAt: timestamp(record.createdAt),
   updatedAt: timestamp(record.updatedAt),
 });

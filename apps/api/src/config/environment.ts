@@ -358,6 +358,15 @@ const environmentSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+    ACADEMIC_ENROLLMENT_PAYMENT_SCOPES: z
+      .string()
+      .default('')
+      .transform((value) => value.split(',').map((scope) => scope.trim()).filter(Boolean))
+      .pipe(z.array(z.string().refine((scope) => {
+        const [tenant, year, extra] = scope.split('/');
+        const uuid = z.uuid();
+        return extra === undefined && uuid.safeParse(tenant).success && uuid.safeParse(year).success;
+      }, 'Use a comma-separated list of canonical tenant UUID/year UUID pairs.')).max(100)),
     ACADEMIC_FINANCIAL_PROJECTION_S2S_CREDENTIALS:
       optionalProjectionCredentials,
     ACADEMIC_FINANCIAL_PROJECTION_CURSOR_SECRET: optionalIntegrationToken,
@@ -400,6 +409,18 @@ const environmentSchema = z
         message:
           'ACADEMIC_CLAMAV_HOST, ACADEMIC_CLAMAV_PORT, and ACADEMIC_CLAMAV_TIMEOUT_MS must be configured when ClamAV is selected',
         path: ['ACADEMIC_MALWARE_SCANNER'],
+      });
+    }
+
+    if (
+      environment.ACADEMIC_ENROLLMENT_PAYMENT_SCOPES.length &&
+      (!environment.ACADEMIC_FINANCIAL_PROJECTION_ENABLED ||
+        !environment.ACADEMIC_FINANCIAL_PROJECTION_PUBLISHER_ENABLED)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['ACADEMIC_ENROLLMENT_PAYMENT_SCOPES'],
+        message: 'requires financial projection and its publisher',
       });
     }
 

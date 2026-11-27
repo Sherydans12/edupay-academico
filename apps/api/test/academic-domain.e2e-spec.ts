@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -18,6 +19,7 @@ import {
   type AcademicAuditPort,
 } from '../src/academic/academic-audit.port';
 import { configureApplication } from '../src/bootstrap/configure-application';
+import { EnrollmentPaymentConfirmationService } from '../src/academic/enrollment-payment-confirmation.service';
 import { FinancialProjectionConfigService } from '../src/financial-projection/financial-projection-config.service';
 import { PrismaService } from '../src/persistence/prisma.service';
 import { IdentityInternalFixture } from './support/identity-internal.fixture';
@@ -586,6 +588,74 @@ describe.runIf(testDatabaseUrl)(
         tenantId: 'tenant-a',
       };
       await api(adminA).get('/api/v1/academic-preparation/status').expect(403);
+    });
+
+    it('allows a pending roster assignment and unlocks learning only on BL settlement', async () => {
+      const tenantId = randomUUID();
+      const admin = await token(tenantId, 'admin-a', ['TENANT_ADMIN']);
+      const studentToken = await token(tenantId, 'student-user', ['STUDENT']);
+      const { course, courseSubject, year } = await createStructure(admin, '2027', '4° medio', 'Historia');
+      const student = await createStudent(admin, 'Elena', 'Sintética');
+      await link(admin, 'students', student.id, 'student-user');
+      const config = application.get(ConfigService);
+      config.set('ACADEMIC_ENROLLMENT_PAYMENT_SCOPES', [`${tenantId}/${year.id}`]);
+      const settings = vi.spyOn(
+        application.get(FinancialProjectionConfigService),
+        'publisherConfiguration',
+      ).mockReturnValue({
+        baseUrl: 'http://billing.test',
+        keyId: 'synthetic-key',
+        token: 'synthetic-billing-token',
+        timeoutMs: 1000,
+        maxAttempts: 1,
+        retryScheduleSeconds: [1],
+      });
+      try {
+        const enrollment = await post(admin, '/api/v1/course-enrollments', {
+          studentId: student.id,
+          courseId: course.id,
+        });
+        expect(enrollment.paymentConfirmation).toBe('PENDING_PAYMENT');
+        await post(admin, '/api/v1/student-subject-enrollments', {
+          studentId: student.id,
+          courseSubjectId: courseSubject.id,
+        });
+        const roster = await api(admin).get(`/api/v1/courses/${course.id}/roster`).expect(200);
+        expect(roster.body.items[0]).toMatchObject({ enrollmentId: enrollment.id, paymentConfirmation: 'PENDING_PAYMENT' });
+        const accessPath = `/api/v1/course-subjects/${courseSubject.id}/learning`;
+        await api(studentToken).get(accessPath).expect(403);
+        expect(await effectiveIds(admin, student.id)).toEqual([]);
+        const reconcile = application.get(EnrollmentPaymentConfirmationService);
+        let state = 'DUE';
+        let observedAt = '2026-11-27T14:00:00.000Z';
+        const billing = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+          Response.json({ data: { observedAt, items: [{ enrollmentId: enrollment.id, state }] } }),
+        );
+        try {
+          await reconcile.reconcile();
+          await api(studentToken).get(accessPath).expect(403);
+          state = 'PAID';
+          observedAt = '2026-11-27T14:01:00.000Z';
+          await reconcile.reconcile();
+          await api(studentToken).get(accessPath).expect(200);
+          state = 'DUE';
+          observedAt = '2026-11-27T14:02:00.000Z';
+          await reconcile.reconcile();
+          observedAt = '2026-11-27T14:01:00.000Z';
+          state = 'PAID';
+          await reconcile.reconcile();
+          const row = await prisma.courseEnrollment.findUniqueOrThrow({
+            where: { tenantId_id: { tenantId, id: enrollment.id } },
+          });
+          expect(row.paymentConfirmation).toBe('PAYMENT_REVIEW');
+          await api(studentToken).get(accessPath).expect(200);
+        } finally {
+          billing.mockRestore();
+        }
+      } finally {
+        settings.mockRestore();
+        config.set('ACADEMIC_ENROLLMENT_PAYMENT_SCOPES', []);
+      }
     });
 
     it('resolves default and direct student access once and removes only current access on deactivation', async () => {

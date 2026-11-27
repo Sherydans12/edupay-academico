@@ -276,7 +276,17 @@ export function CourseRoster({
                   )}
                 </td>
                 <td data-label="Estado">
-                  <Badge tone="success">Activo</Badge>
+                  {item.paymentConfirmation === 'PENDING_PAYMENT' ? (
+                    <Badge tone="warning">Pendiente de pago</Badge>
+                  ) : item.paymentConfirmation === 'PAYMENT_REVIEW' ? (
+                    <Badge tone="warning">Pago para revisión</Badge>
+                  ) : (
+                    <Badge tone="success">
+                      {item.paymentConfirmation === 'CONFIRMED'
+                        ? 'Matrícula confirmada'
+                        : 'Activo'}
+                    </Badge>
+                  )}
                 </td>
                 <td data-label="Acción">
                   {item.sourceManaged ? (
