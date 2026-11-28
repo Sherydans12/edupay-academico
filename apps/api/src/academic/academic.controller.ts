@@ -91,11 +91,17 @@ import {
 } from '@edupay/contracts';
 import {
   admitStudentSchema,
+  provisionalStudentIntakeResultSchema,
+  provisionalStudentIntakeSchema,
   studentAdmissionResultSchema,
   studentNationalIdLookupResultSchema,
   studentNationalIdLookupSchema,
 } from '@edupay/contracts';
-import type { AdmitStudent, StudentNationalIdLookup } from '@edupay/contracts';
+import type {
+  AdmitStudent,
+  ProvisionalStudentIntake,
+  StudentNationalIdLookup,
+} from '@edupay/contracts';
 
 import { RequireCapabilities } from '../authorization/require-capabilities.decorator';
 import { TenantCapability } from '../authorization/authorization.types';
@@ -432,6 +438,37 @@ export class AcademicAdminController {
     input: StudentNationalIdLookup,
   ): Promise<object> {
     return this.academics.lookupStudentByNationalId(this.context(), input);
+  }
+
+  @Post('student-admissions/provisional')
+  @RequireCurrentIdentityStatus()
+  @ContractBody(provisionalStudentIntakeSchema)
+  @ContractResponse(provisionalStudentIntakeResultSchema)
+  importProvisionalStudents(
+    @Body(new ZodValidationPipe(provisionalStudentIntakeSchema))
+    input: ProvisionalStudentIntake,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ): Promise<object> {
+    return this.academics.importProvisionalStudents(
+      this.context(idempotencyKey),
+      input,
+    );
+  }
+
+  @Put('students/:id/national-id')
+  @RequireCurrentIdentityStatus()
+  @ContractBody(studentNationalIdLookupSchema)
+  @ContractResponse(studentSchema)
+  completeStudentIdentification(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(studentNationalIdLookupSchema))
+    input: StudentNationalIdLookup,
+  ): Promise<object> {
+    return this.academics.completeStudentIdentification(
+      this.context(),
+      id,
+      input,
+    );
   }
 
   @Post('course-enrollments')

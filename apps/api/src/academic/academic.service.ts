@@ -18,6 +18,8 @@ import {
 } from '@edupay/contracts';
 import type {
   AdmitStudent,
+  ProvisionalStudentIntake,
+  ProvisionalStudentIntakeResult,
   StudentAdmissionResult,
   StudentNationalIdLookup,
   StudentNationalIdLookupResult,
@@ -131,6 +133,23 @@ function isSourceManagedEnrollment(enrollment: {
     enrollment.source !== MANUAL_SOURCE ||
     enrollment.student.source === EDUPAY_SOURCE
   );
+}
+
+function provisionalIntakeFingerprint(
+  courseId: string,
+  { firstName, lastName }: ProvisionalStudentIntake['students'][number],
+): string {
+  const normalized = [firstName, lastName].map((value) =>
+    value
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
+  return createHash('sha256')
+    .update(JSON.stringify([courseId, ...normalized]))
+    .digest('hex');
 }
 
 function courseRosterFingerprint(
@@ -627,6 +646,22 @@ export class AcademicService {
     const where: Prisma.StudentWhereInput = {
       tenantId: scope.tenantId,
       ...(query.status ? { status: query.status } : {}),
+      ...(query.identificationPending
+        ? {
+            provisionalIntakeKey: { not: null },
+            nationalId: null,
+            ...(query.academicYearId
+              ? {
+                  courseEnrollments: {
+                    some: {
+                      status: 'ACTIVE',
+                      course: { academicYearId: query.academicYearId },
+                    },
+                  },
+                }
+              : {}),
+          }
+        : {}),
       ...(query.search
         ? {
             OR: [
@@ -772,7 +807,12 @@ export class AcademicService {
     identityUserId: string,
   ): Promise<object> {
     const scope = this.adminScope(context);
-    await this.student(scope, id);
+    const student = await this.student(scope, id);
+    if (student.provisionalIntakeKey && !student.nationalId) {
+      throw new ConflictException(
+        'Completa el RUN o IPE para habilitar el acceso del alumno.',
+      );
+    }
     await this.identityLinks.verifyExactLink({
       academicRecordId: id,
       academicRecordType: 'STUDENT',
@@ -1290,6 +1330,160 @@ export class AcademicService {
       );
     }
     return admission;
+  }
+
+  async importProvisionalStudents(
+    context: AcademicRequestContext,
+    input: ProvisionalStudentIntake,
+  ): Promise<ProvisionalStudentIntakeResult> {
+    const scope = this.adminScope(context);
+    const { courseId, students } = input;
+    const idempotencyKey = context.idempotencyKey?.trim();
+    if (!idempotencyKey) {
+      throw new BadRequestException('An Idempotency-Key is required.');
+    }
+    const rows = students.map((student) => ({
+      ...student,
+      provisionalIntakeKey: provisionalIntakeFingerprint(courseId, student),
+    }));
+    const keys = new Set(rows.map((row) => row.provisionalIntakeKey));
+    if (keys.size !== rows.length) {
+      throw new BadRequestException(
+        'El padrón contiene filas con los mismos nombres y apellidos.',
+      );
+    }
+    const course = await this.courseWithYear(scope, courseId);
+    this.requireStructuralMutation(course.status, course.academicYear.status);
+    const result =
+      await this.commandIdempotency.execute<ProvisionalStudentIntakeResult>({
+        tenantId: scope.tenantId,
+        actorIdentityUserId: context.principal.identityUserId,
+        commandName: 'IMPORT_PROVISIONAL_STUDENTS',
+        idempotencyKey,
+        payload: input,
+        returnReplayMetadata: true,
+        action: async (tx) => {
+          const roster = await tx.courseEnrollment.findMany({
+            where: { tenantId: scope.tenantId, courseId },
+            select: {
+              student: {
+                select: {
+                  firstName: true,
+                  lastName: true,
+                  provisionalIntakeKey: true,
+                },
+              },
+            },
+          });
+          const existing = roster
+            .map(({ student }) => student)
+            .find((student) => {
+              const key = provisionalIntakeFingerprint(courseId, student);
+              return keys.has(key) && student.provisionalIntakeKey !== key;
+            });
+          if (existing) {
+            throw new ConflictException(
+              'El curso ya tiene una ficha con esos nombres y apellidos. Revisa el padrón antes de continuar.',
+            );
+          }
+
+          const created = await tx.student.createManyAndReturn({
+            data: rows
+              .sort((left, right) =>
+                left.provisionalIntakeKey.localeCompare(right.provisionalIntakeKey),
+              )
+              .map((row) => ({
+                ...row,
+                tenantId: scope.tenantId,
+                source: MANUAL_SOURCE,
+              })),
+            skipDuplicates: true,
+            select: { id: true },
+          });
+          if (created.length) {
+            await tx.courseEnrollment.createMany({
+              data: created.map(({ id }) => ({
+                tenantId: scope.tenantId,
+                source: MANUAL_SOURCE,
+                studentId: id,
+                courseId,
+                paymentConfirmation: 'PENDING_PAYMENT',
+              })),
+            });
+          }
+          return {
+            data: {
+              created: created.length,
+              previouslyImported: rows.length - created.length,
+            },
+          };
+        },
+      });
+    if (!result.replayed && result.data.created) {
+      await this.recordAudit(
+        context,
+        'PROVISIONAL_STUDENTS_IMPORTED',
+        'Course',
+        courseId,
+      );
+    }
+    return result.data;
+  }
+
+  async completeStudentIdentification(
+    context: AcademicRequestContext,
+    id: string,
+    input: StudentNationalIdLookup,
+  ): Promise<object> {
+    const scope = this.adminScope(context);
+    const nationalId = this.requireNationalId(input);
+    try {
+      const { record, changed } = await this.prisma.$transaction(async (tx) => {
+        const where = { tenantId: scope.tenantId, id };
+        const update = await tx.student.updateMany({
+          where: {
+            ...where,
+            provisionalIntakeKey: { not: null },
+            nationalId: null,
+          },
+          data: { nationalIdType: input.nationalIdType, nationalId },
+        });
+        const record = await tx.student.findUnique({
+          where: { tenantId_id: where },
+        });
+        if (!record) throw new NotFoundException('The student was not found.');
+        if (!update.count) {
+          if (
+            !record.provisionalIntakeKey ||
+            record.nationalIdType !== input.nationalIdType ||
+            record.nationalId !== nationalId
+          ) {
+            throw new ConflictException(
+              'Solo puedes registrar la identificación pendiente de una ficha provisional.',
+            );
+          }
+        } else if (this.financialProjectionConfig.enabled()) {
+          await this.financialProjectionOutbox.reprojectEnrollments(
+            tx,
+            { tenantId: scope.tenantId, studentId: id, status: 'ACTIVE' },
+            context.requestId,
+          );
+        }
+        return { record, changed: update.count > 0 };
+      });
+      if (changed) {
+        await this.recordAudit(
+          context,
+          'STUDENT_NATIONAL_ID_COMPLETED',
+          'Student',
+          id,
+        );
+      }
+      return mapStudent(record);
+    } catch (error) {
+      if (this.prismaErrorCode(error) === 'P2002') this.nationalIdConflict();
+      throw error;
+    }
   }
 
   /** Finds the record that owns an identifier, sent in the body (never a URL). */

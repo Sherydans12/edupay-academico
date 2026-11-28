@@ -192,7 +192,9 @@ const personFields = {
   updatedAt: timestampSchema,
 } as const;
 
-export const studentSchema = z.object(personFields).strict();
+export const studentSchema = z
+  .object({ ...personFields, identificationPending: z.boolean().optional() })
+  .strict();
 export const teacherSchema = z.object(personFields).strict();
 
 const createPersonFields = {
@@ -234,6 +236,7 @@ export const personListQuerySchema = cursorQuerySchema.extend({
  */
 export const studentListQuerySchema = personListQuerySchema.extend({
   academicYearId: opaqueIdSchema.optional(),
+  identificationPending: z.literal('true').optional(),
 });
 
 export const verifiedIdentityLinkSchema = z

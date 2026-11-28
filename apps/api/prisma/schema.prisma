@@ -393,10 +393,11 @@ model Student {
   firstName              String       @map("first_name") @db.VarChar(120)
   lastName               String       @map("last_name") @db.VarChar(120)
   email                  String?      @db.VarChar(320)
-  /// ADR-0024: RUN or IPE. Sensitive; admin-only, never logged or projected.
+  /// ADR-0024: RUN or IPE. Sensitive; shared only through the financial projection.
   nationalIdType         String?      @map("national_id_type") @db.VarChar(16)
   /// ADR-0024: normalized identifier, unique per tenant and type.
   nationalId             String?      @map("national_id") @db.VarChar(20)
+  provisionalIntakeKey   String?      @map("provisional_intake_key") @db.VarChar(64)
   status                 PersonStatus @default(ACTIVE)
   sourceUpdatedAt        DateTime?    @map("source_updated_at") @db.Timestamptz(3)
   lastSyncedAt           DateTime?    @map("last_synced_at") @db.Timestamptz(3)
@@ -418,6 +419,7 @@ model Student {
   @@unique([tenantId, identityUserId])
   @@unique([tenantId, source, externalReference])
   @@unique([tenantId, nationalIdType, nationalId])
+  @@unique([tenantId, provisionalIntakeKey])
   @@index([tenantId, status, lastName, firstName])
   @@map("students")
 }

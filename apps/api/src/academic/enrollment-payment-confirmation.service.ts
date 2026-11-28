@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import type { Environment } from '../config/environment';
 import { FinancialProjectionConfigService } from '../financial-projection/financial-projection-config.service';
+import { financiallyProjectableStudent } from '../financial-projection/financial-projection-outbox.service';
 import { PrismaService } from '../persistence/prisma.service';
 
 const settlementSchema = z.object({
@@ -87,6 +88,7 @@ export class EnrollmentPaymentConfirmationService
           tenantId,
           status: 'ACTIVE',
           course: { academicYearId },
+          student: financiallyProjectableStudent,
           paymentConfirmation: { not: null },
           ...(after ? { id: { gt: after } } : {}),
         },

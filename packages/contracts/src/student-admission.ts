@@ -84,18 +84,49 @@ function refineNationalId(
   }
 }
 
+export const provisionalStudentRowSchema = z
+  .object({
+    firstName: z.string().trim().min(1).max(120),
+    lastName: z.string().trim().min(1).max(120),
+  })
+  .strict();
+
 /** Creates a student record and its MANUAL enrollment in one command. */
 export const admitStudentSchema = z
   .object({
     ...studentNationalIdFields,
-    firstName: z.string().trim().min(1).max(120),
-    lastName: z.string().trim().min(1).max(120),
+    ...provisionalStudentRowSchema.shape,
     email: z.email().max(320).optional(),
     courseId: z.string().uuid(),
   })
   .strict()
   .superRefine(refineNationalId);
 export type AdmitStudent = z.infer<typeof admitStudentSchema>;
+
+export const provisionalStudentIntakeLimit = 100;
+
+export const provisionalStudentIntakeSchema = z
+  .object({
+    courseId: z.uuid(),
+    students: z
+      .array(provisionalStudentRowSchema)
+      .min(1)
+      .max(provisionalStudentIntakeLimit),
+  })
+  .strict();
+export type ProvisionalStudentIntake = z.infer<
+  typeof provisionalStudentIntakeSchema
+>;
+
+export const provisionalStudentIntakeResultSchema = z
+  .object({
+    created: z.number().int().nonnegative(),
+    previouslyImported: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ProvisionalStudentIntakeResult = z.infer<
+  typeof provisionalStudentIntakeResultSchema
+>;
 
 /**
  * The identifier value is intentionally absent: command receipts persist this

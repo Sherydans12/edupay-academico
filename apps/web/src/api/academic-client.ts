@@ -1,9 +1,12 @@
 import {
   admitStudentSchema,
+  provisionalStudentIntakeResultSchema,
+  provisionalStudentIntakeSchema,
   studentAdmissionResultSchema,
   studentNationalIdLookupResultSchema,
   studentNationalIdLookupSchema,
   type AdmitStudent,
+  type ProvisionalStudentIntake,
   type StudentNationalIdLookup,
 } from '@edupay/contracts';
 import {
@@ -903,6 +906,7 @@ export class AcademicApiClient {
     cursor?: string,
     status?: 'ACTIVE' | 'INACTIVE',
     academicYearId?: string,
+    identificationPending?: boolean,
   ) {
     return this.request(
       addQuery('students', {
@@ -910,6 +914,7 @@ export class AcademicApiClient {
         cursor,
         status,
         academicYearId,
+        identificationPending: identificationPending ? 'true' : undefined,
         limit: 50,
       }),
       studentPageSchema,
@@ -1066,6 +1071,26 @@ export class AcademicApiClient {
       method: 'POST',
       body: JSON.stringify(admitStudentSchema.parse(input)),
       headers: { 'Idempotency-Key': options.idempotencyKey },
+    });
+  }
+  importProvisionalStudents(
+    input: ProvisionalStudentIntake,
+    idempotencyKey: string,
+  ) {
+    return this.request(
+      'student-admissions/provisional',
+      provisionalStudentIntakeResultSchema,
+      {
+        method: 'POST',
+        body: JSON.stringify(provisionalStudentIntakeSchema.parse(input)),
+        headers: { 'Idempotency-Key': idempotencyKey },
+      },
+    );
+  }
+  completeStudentIdentification(id: string, input: StudentNationalIdLookup) {
+    return this.request(`students/${id}/national-id`, studentSchema, {
+      method: 'PUT',
+      body: JSON.stringify(studentNationalIdLookupSchema.parse(input)),
     });
   }
   /** The identifier travels in the body so it never appears in a URL. */

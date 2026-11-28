@@ -10,6 +10,10 @@ import type { Prisma } from '../generated/prisma/client';
 
 type TransactionClient = Prisma.TransactionClient;
 
+export const financiallyProjectableStudent = {
+  OR: [{ provisionalIntakeKey: null }, { nationalId: { not: null } }],
+} satisfies Prisma.StudentWhereInput;
+
 /**
  * Relations every projected enrollment must load. Use it in the same Prisma
  * transaction that changes the enrollment, student, course or year.
@@ -21,6 +25,7 @@ export const financialProjectionEnrollmentInclude = {
       lastName: true,
       nationalIdType: true,
       nationalId: true,
+      provisionalIntakeKey: true,
       source: true,
       externalReference: true,
     },
@@ -53,6 +58,7 @@ export type EnrollmentForProjection = {
     readonly lastName: string;
     readonly nationalIdType: string | null;
     readonly nationalId: string | null;
+    readonly provisionalIntakeKey: string | null;
     readonly source: string;
     readonly externalReference: string | null;
   };
@@ -77,9 +83,12 @@ export class FinancialProjectionOutboxService {
     enrollments: readonly EnrollmentForProjection[],
     correlationId?: string,
   ): Promise<void> {
+    const eligible = enrollments.filter(
+      ({ student }) => !student.provisionalIntakeKey || student.nationalId,
+    );
     const batchSize = 500;
-    for (let offset = 0; offset < enrollments.length; offset += batchSize) {
-      const data = enrollments
+    for (let offset = 0; offset < eligible.length; offset += batchSize) {
+      const data = eligible
         .slice(offset, offset + batchSize)
         .map((enrollment) => this.outboxRow(enrollment, correlationId));
       await tx.financialProjectionOutboxEvent.createMany({ data });
@@ -96,6 +105,11 @@ export class FinancialProjectionOutboxService {
     enrollment: EnrollmentForProjection,
     correlationId?: string,
   ): Promise<void> {
+    if (
+      enrollment.student.provisionalIntakeKey &&
+      !enrollment.student.nationalId
+    )
+      return;
     await tx.financialProjectionOutboxEvent.create({
       data: this.outboxRow(enrollment, correlationId),
     });
@@ -111,12 +125,15 @@ export class FinancialProjectionOutboxService {
     where: Prisma.CourseEnrollmentWhereInput,
     correlationId?: string,
   ): Promise<number> {
+    const eligibleWhere = {
+      AND: [where, { student: financiallyProjectableStudent }],
+    } satisfies Prisma.CourseEnrollmentWhereInput;
     await tx.courseEnrollment.updateMany({
-      where,
+      where: eligibleWhere,
       data: { financialProjectionVersion: { increment: 1 } },
     });
     const enrollments = await tx.courseEnrollment.findMany({
-      where,
+      where: eligibleWhere,
       include: financialProjectionEnrollmentInclude,
       orderBy: { id: 'asc' },
     });

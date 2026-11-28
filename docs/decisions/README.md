@@ -34,6 +34,7 @@ These records capture major architectural choices from the brief and architectur
 | [0026](ADR-0026-edupay-authority-transfer.md) | EduPay authority transfer to Académico | Accepted (2026-11-20); one-time command moves `EDUPAY` records to `MANUAL` keeping their reference and retires the sync v1; production run needs its own authorization |
 | [0027](ADR-0027-course-rollover-preparation.md) | Next-year roster preparation | Approved scope (2026-11-27). Saved drafts and explicit next-year preparation preserve the current year. |
 | [0028](ADR-0028-enrollment-payment-confirmation.md) | Matrícula confirmada por pago | Decisión del operador del 27 de noviembre de 2026. La habilitación se configura por colegio y año. |
+| [0029](ADR-0029-provisional-student-intake.md) | Incorporación provisional de alumnos | Decisión del operador del 28 de noviembre de 2026. Académico espera el RUN o IPE para proyectar la ficha a BL-002. |
 
 ## ADR workflow
 

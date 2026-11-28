@@ -11,6 +11,7 @@ import type { AcademicYearRecord } from './year-context';
 import { CoursePromotionPanel } from './course-promotion';
 import { EnrollExistingStudentPanel } from './enroll-existing';
 import { InconsistentEnrollmentsPanel } from './enrollments';
+import { ProvisionalIntakePanel } from './provisional-intake';
 
 export type EnrollmentSection = 'admit' | 'enroll' | 'promotion' | 'review';
 
@@ -123,19 +124,30 @@ export function EnrollmentsView({
           ) : readOnly ? (
             readOnlyNotice
           ) : (
-            <section className="academic-panel">
-              <StudentAdmissionForm
+            <div className="academic-stack" key={contextYear.id}>
+              <section className="academic-panel">
+                <StudentAdmissionForm
+                  api={api}
+                  initialYearId={contextYear.id}
+                  onSaved={onSaved}
+                />
+                <p className="integration-note">
+                  <Icon name="users" />
+                  La matrícula no crea la cuenta de acceso. Actívala después
+                  desde Personas, en la columna «Acceso a la plataforma».
+                </p>
+              </section>
+              <ProvisionalIntakePanel
                 api={api}
-                initialYearId={contextYear.id}
-                key={contextYear.id}
+                courses={data.courses.filter(
+                  (course) =>
+                    course.academicYearId === contextYear.id &&
+                    course.status !== 'ARCHIVED',
+                )}
+                yearLabel={contextYear.label}
                 onSaved={onSaved}
               />
-              <p className="integration-note">
-                <Icon name="users" />
-                La matrícula no crea la cuenta de acceso. Actívala después desde
-                Personas, en la columna «Acceso a la plataforma».
-              </p>
-            </section>
+            </div>
           )
         ) : null}
 
