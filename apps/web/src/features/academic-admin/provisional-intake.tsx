@@ -6,11 +6,12 @@ import {
   type ProvisionalStudentIntake,
   type ProvisionalStudentIntakeResult,
 } from '@edupay/contracts';
-import { Alert, Button, Select, Textarea } from '@edupay/ui';
+import { Alert, Button, Input, Select, Textarea } from '@edupay/ui';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import type { AcademicApiClient } from '@/api/academic-client';
+import { readProvisionalIntakeWorkbook } from './provisional-intake-workbook';
 import { errorMessage, type AdminData } from './shared';
 
 export function ProvisionalIntakePanel({
@@ -35,6 +36,8 @@ export function ProvisionalIntakePanel({
     null,
   );
   const [saving, setSaving] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [workbookNotice, setWorkbookNotice] = useState('');
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const course = courses.find((option) => option.id === courseId);
 
@@ -80,6 +83,32 @@ export function ProvisionalIntakePanel({
     });
   }
 
+  async function importWorkbook(file: File) {
+    resetReview();
+    setPasted('');
+    setWorkbookNotice('');
+    setReading(true);
+    try {
+      const workbook = await readProvisionalIntakeWorkbook(file);
+      setPasted(workbook.roster);
+      setWorkbookNotice(
+        workbook.original
+          ? 'Se leyó Hoja1. Revisa la separación propuesta de los dos apellidos antes de confirmar.'
+          : 'Se leyó la hoja Padrón. Revisa los alumnos antes de confirmar.',
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error &&
+          /^[A-ZÉÁ]/.test(cause.message) &&
+          cause.message.includes('Excel')
+          ? cause.message
+          : 'No se pudo leer el archivo. Usa el Excel original con Hoja1 o el Excel preparado con la hoja Padrón.',
+      );
+    } finally {
+      setReading(false);
+    }
+  }
+
   async function save() {
     if (!preview || saving || !course) return;
     setSaving(true);
@@ -90,6 +119,7 @@ export function ProvisionalIntakePanel({
         preview.idempotencyKey,
       );
       setPasted('');
+      setWorkbookNotice('');
       setPreview(null);
       setResult(saved);
       onSaved();
@@ -134,11 +164,27 @@ export function ProvisionalIntakePanel({
               </option>
             ))}
           </Select>
+          <Input
+            id="provisional-intake-file"
+            label="Importar Excel"
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            disabled={saving || reading}
+            hint="Puedes usar el padrón preparado o la hoja de alumnos del Excel original."
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void importWorkbook(file);
+            }}
+          />
+          {reading || workbookNotice ? (
+            <p role="status">{reading ? 'Leyendo Excel…' : workbookNotice}</p>
+          ) : null}
           <Textarea
             id="provisional-intake-roster"
             label="Padrón"
             hint="Copia las columnas Nombres y Apellidos desde Excel, sin los encabezados."
-            disabled={saving}
+            disabled={saving || reading}
             maxLength={25_000}
             required
             rows={5}
@@ -151,7 +197,7 @@ export function ProvisionalIntakePanel({
           {!preview ? (
             <div className="provisioning-actions">
               <Button
-                disabled={!course || !pasted.trim()}
+                disabled={!course || !pasted.trim() || reading}
                 type="submit"
                 variant="secondary"
               >
