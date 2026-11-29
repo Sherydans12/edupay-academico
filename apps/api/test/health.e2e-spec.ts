@@ -92,13 +92,19 @@ describe('Health endpoint (e2e)', () => {
     expect(untrusted.headers['access-control-allow-origin']).toBeUndefined();
   });
 
-  it('allows the browser preflight used by learning mutations', async () => {
+  it.each([
+    ['POST', '/api/v1/learning-units'],
+    [
+      'PUT',
+      '/api/v1/courses/10000000-0000-4000-8000-000000000001/rollover-drafts/10000000-0000-4000-8000-000000000002',
+    ],
+  ])('allows the %s browser preflight for %s', async (method, path) => {
     const requestedHeaders =
       'authorization,content-type,idempotency-key,x-request-id';
     const trusted = await request(application.getHttpServer())
-      .options('/api/v1/learning-units')
+      .options(path)
       .set('Origin', 'http://localhost:3000')
-      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Method', method)
       .set('Access-Control-Request-Headers', requestedHeaders)
       .expect(204);
 
@@ -107,7 +113,7 @@ describe('Health endpoint (e2e)', () => {
     );
     const allowMethods = trusted.headers['access-control-allow-methods'] ?? '';
     const allowHeaders = trusted.headers['access-control-allow-headers'] ?? '';
-    expect(allowMethods.split(',')).toEqual(expect.arrayContaining(['POST']));
+    expect(allowMethods.split(',')).toContain(method);
     expect(
       allowHeaders.split(',').map((header) => header.trim().toLowerCase()),
     ).toEqual(
@@ -120,9 +126,9 @@ describe('Health endpoint (e2e)', () => {
     );
 
     const untrusted = await request(application.getHttpServer())
-      .options('/api/v1/learning-units')
+      .options(path)
       .set('Origin', 'https://evil.example')
-      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Method', method)
       .set('Access-Control-Request-Headers', requestedHeaders)
       .expect(404);
 
