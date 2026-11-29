@@ -41,6 +41,9 @@ export const mapStudent = (record: Student): object => ({
   externalReference: record.externalReference,
   firstName: record.firstName,
   lastName: record.lastName,
+  ...(record.provisionalIntakeKey && !record.nationalId
+    ? { identificationPending: true }
+    : {}),
   email: record.email,
   status: record.status,
   createdAt: timestamp(record.createdAt),
@@ -95,6 +98,9 @@ export const mapCourseEnrollment = (record: CourseEnrollment): object => ({
   source: record.source,
   externalReference: record.externalReference,
   status: record.status,
+  ...(record.paymentConfirmation
+    ? { paymentConfirmation: record.paymentConfirmation }
+    : {}),
   createdAt: timestamp(record.createdAt),
   updatedAt: timestamp(record.updatedAt),
 });

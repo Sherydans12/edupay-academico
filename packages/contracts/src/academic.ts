@@ -192,7 +192,9 @@ const personFields = {
   updatedAt: timestampSchema,
 } as const;
 
-export const studentSchema = z.object(personFields).strict();
+export const studentSchema = z
+  .object({ ...personFields, identificationPending: z.boolean().optional() })
+  .strict();
 export const teacherSchema = z.object(personFields).strict();
 
 const createPersonFields = {
@@ -234,6 +236,7 @@ export const personListQuerySchema = cursorQuerySchema.extend({
  */
 export const studentListQuerySchema = personListQuerySchema.extend({
   academicYearId: opaqueIdSchema.optional(),
+  identificationPending: z.literal('true').optional(),
 });
 
 export const verifiedIdentityLinkSchema = z
@@ -311,6 +314,12 @@ export const courseSubjectListQuerySchema = cursorQuerySchema.extend({
   status: courseSubjectStatusSchema.optional(),
 });
 
+export const enrollmentPaymentConfirmationSchema = z.enum([
+  'PENDING_PAYMENT',
+  'CONFIRMED',
+  'PAYMENT_REVIEW',
+]);
+
 export const courseEnrollmentSchema = z
   .object({
     id: opaqueIdSchema,
@@ -319,6 +328,7 @@ export const courseEnrollmentSchema = z
     source: z.string().min(1).max(80),
     externalReference: z.string().min(1).max(420).nullable(),
     status: relationshipStatusSchema,
+    paymentConfirmation: enrollmentPaymentConfirmationSchema.nullable().optional(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
   })
@@ -491,6 +501,7 @@ export const courseRosterItemSchema = z
   .object({
     enrollmentId: opaqueIdSchema,
     sourceManaged: z.boolean(),
+    paymentConfirmation: enrollmentPaymentConfirmationSchema.nullable().optional(),
     student: studentSchema,
   })
   .strict();

@@ -20,6 +20,7 @@ import type { CreateDieUploadIntent } from '@edupay/contracts';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { TenantCapability } from '../authorization/authorization.types';
 import type { AcademicRequestContext } from '../academic/academic-context';
+import { withoutPendingEnrollmentPayment } from '../academic/enrollment-payment-access';
 import { requireAcademicYearMutable } from '../academic/academic-year.policy';
 import {
   ACADEMIC_AUDIT_PORT,
@@ -801,6 +802,7 @@ export class StorageService implements LearningAttachmentPort {
         tenantId,
         id: item.courseSubjectId,
         status: 'ACTIVE',
+        course: withoutPendingEnrollmentPayment(student.id),
         OR: [
           {
             defaultForCourse: true,
@@ -1236,6 +1238,7 @@ export class StorageService implements LearningAttachmentPort {
         tenantId,
         id: item.courseSubjectId,
         status: 'ACTIVE',
+        course: withoutPendingEnrollmentPayment(student.id),
         OR: [
           {
             defaultForCourse: true,

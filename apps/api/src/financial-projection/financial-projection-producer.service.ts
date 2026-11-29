@@ -21,6 +21,7 @@ import { PrismaService } from '../persistence/prisma.service';
 import { FinancialProjectionConfigService } from './financial-projection-config.service';
 import {
   FinancialProjectionOutboxService,
+  financiallyProjectableStudent,
   financialProjectionEnrollmentInclude,
 } from './financial-projection-outbox.service';
 
@@ -55,7 +56,10 @@ export class FinancialProjectionProducerService {
         throw new NotFoundException('The authorized tenant was not found.');
 
       const enrollments = await tx.courseEnrollment.findMany({
-        where: { tenantId: canonicalTenantId },
+        where: {
+          tenantId: canonicalTenantId,
+          student: financiallyProjectableStudent,
+        },
         include: financialProjectionEnrollmentInclude,
         orderBy: { id: 'asc' },
       });

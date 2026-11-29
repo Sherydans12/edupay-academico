@@ -20,6 +20,7 @@ const enrollment = {
     lastName: 'Sintética',
     nationalIdType: 'RUN',
     nationalId: '111111111',
+    provisionalIntakeKey: null,
     source: 'MANUAL',
     externalReference: null,
   },
@@ -192,6 +193,16 @@ describe('FinancialProjectionOutboxService', () => {
       studentId: enrollment.studentId,
       status: 'ACTIVE' as const,
     };
+    const eligibleWhere = {
+      AND: [
+        where,
+        {
+          student: {
+            OR: [{ provisionalIntakeKey: null }, { nationalId: { not: null } }],
+          },
+        },
+      ],
+    };
 
     const count = await service.reprojectEnrollments(
       {
@@ -204,15 +215,41 @@ describe('FinancialProjectionOutboxService', () => {
 
     expect(count).toBe(1);
     expect(updateMany).toHaveBeenCalledWith({
-      where,
+      where: eligibleWhere,
       data: { financialProjectionVersion: { increment: 1 } },
     });
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: eligibleWhere }),
+    );
     const rows = createMany.mock.calls[0]![0].data;
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       entityVersion: 8n,
       correlationId: 'request-8',
+    });
+  });
+
+  it('holds an unidentified provisional student in both enqueue paths', async () => {
+    const pending = {
+      ...enrollment,
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      student: {
+        ...enrollment.student,
+        provisionalIntakeKey: 'qa-key',
+        nationalId: null,
+      },
+    };
+    const create = vi.fn();
+    const createMany = vi.fn();
+    const tx = { financialProjectionOutboxEvent: { create, createMany } } as never;
+    const service = new FinancialProjectionOutboxService();
+
+    await service.enqueueEnrollment(tx, pending);
+    await service.enqueueEnrollments(tx, [pending, enrollment]);
+
+    expect(create).not.toHaveBeenCalled();
+    expect(createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ aggregateId: enrollment.id })],
     });
   });
 });

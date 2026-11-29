@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -18,7 +19,9 @@ import {
   type AcademicAuditPort,
 } from '../src/academic/academic-audit.port';
 import { configureApplication } from '../src/bootstrap/configure-application';
+import { EnrollmentPaymentConfirmationService } from '../src/academic/enrollment-payment-confirmation.service';
 import { FinancialProjectionConfigService } from '../src/financial-projection/financial-projection-config.service';
+import { FinancialProjectionProducerService } from '../src/financial-projection/financial-projection-producer.service';
 import { PrismaService } from '../src/persistence/prisma.service';
 import { IdentityInternalFixture } from './support/identity-internal.fixture';
 import { IdentityJwksFixture } from './support/identity-jwks.fixture';
@@ -71,6 +74,8 @@ describe.runIf(testDatabaseUrl)(
       await prisma.commandReceipt.deleteMany();
       await prisma.courseRolloverDraft.deleteMany();
       await prisma.financialProjectionOutboxEvent.deleteMany();
+      await prisma.financialProjectionSnapshotItem.deleteMany();
+      await prisma.financialProjectionSnapshot.deleteMany();
       await prisma.inAppNotification.deleteMany();
       await prisma.notificationDelivery.deleteMany();
       await prisma.notificationEvent.deleteMany();
@@ -586,6 +591,74 @@ describe.runIf(testDatabaseUrl)(
         tenantId: 'tenant-a',
       };
       await api(adminA).get('/api/v1/academic-preparation/status').expect(403);
+    });
+
+    it('allows a pending roster assignment and unlocks learning only on BL settlement', async () => {
+      const tenantId = randomUUID();
+      const admin = await token(tenantId, 'admin-a', ['TENANT_ADMIN']);
+      const studentToken = await token(tenantId, 'student-user', ['STUDENT']);
+      const { course, courseSubject, year } = await createStructure(admin, '2027', '4° medio', 'Historia');
+      const student = await createStudent(admin, 'Elena', 'Sintética');
+      await link(admin, 'students', student.id, 'student-user');
+      const config = application.get(ConfigService);
+      config.set('ACADEMIC_ENROLLMENT_PAYMENT_SCOPES', [`${tenantId}/${year.id}`]);
+      const settings = vi.spyOn(
+        application.get(FinancialProjectionConfigService),
+        'publisherConfiguration',
+      ).mockReturnValue({
+        baseUrl: 'http://billing.test',
+        keyId: 'synthetic-key',
+        token: 'synthetic-billing-token',
+        timeoutMs: 1000,
+        maxAttempts: 1,
+        retryScheduleSeconds: [1],
+      });
+      try {
+        const enrollment = await post(admin, '/api/v1/course-enrollments', {
+          studentId: student.id,
+          courseId: course.id,
+        });
+        expect(enrollment.paymentConfirmation).toBe('PENDING_PAYMENT');
+        await post(admin, '/api/v1/student-subject-enrollments', {
+          studentId: student.id,
+          courseSubjectId: courseSubject.id,
+        });
+        const roster = await api(admin).get(`/api/v1/courses/${course.id}/roster`).expect(200);
+        expect(roster.body.items[0]).toMatchObject({ enrollmentId: enrollment.id, paymentConfirmation: 'PENDING_PAYMENT' });
+        const accessPath = `/api/v1/course-subjects/${courseSubject.id}/learning`;
+        await api(studentToken).get(accessPath).expect(403);
+        expect(await effectiveIds(admin, student.id)).toEqual([]);
+        const reconcile = application.get(EnrollmentPaymentConfirmationService);
+        let state = 'DUE';
+        let observedAt = '2026-11-27T14:00:00.000Z';
+        const billing = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+          Response.json({ data: { observedAt, items: [{ enrollmentId: enrollment.id, state }] } }),
+        );
+        try {
+          await reconcile.reconcile();
+          await api(studentToken).get(accessPath).expect(403);
+          state = 'PAID';
+          observedAt = '2026-11-27T14:01:00.000Z';
+          await reconcile.reconcile();
+          await api(studentToken).get(accessPath).expect(200);
+          state = 'DUE';
+          observedAt = '2026-11-27T14:02:00.000Z';
+          await reconcile.reconcile();
+          observedAt = '2026-11-27T14:01:00.000Z';
+          state = 'PAID';
+          await reconcile.reconcile();
+          const row = await prisma.courseEnrollment.findUniqueOrThrow({
+            where: { tenantId_id: { tenantId, id: enrollment.id } },
+          });
+          expect(row.paymentConfirmation).toBe('PAYMENT_REVIEW');
+          await api(studentToken).get(accessPath).expect(200);
+        } finally {
+          billing.mockRestore();
+        }
+      } finally {
+        settings.mockRestore();
+        config.set('ACADEMIC_ENROLLMENT_PAYMENT_SCOPES', []);
+      }
     });
 
     it('resolves default and direct student access once and removes only current access on deactivation', async () => {
@@ -1625,6 +1698,163 @@ describe.runIf(testDatabaseUrl)(
         audit.events.filter((event) => event.action === 'STUDENT_ADMITTED'),
       ).toHaveLength(1);
       expect(JSON.stringify(audit.events)).not.toContain('111111111');
+    });
+
+    it('holds a provisional roster in Académico and projects it once an admin adds valid identification', async () => {
+      const tenantId = randomUUID();
+      const admin = await token(tenantId, 'admin-a', ['TENANT_ADMIN']);
+      const otherAdmin = await token('tenant-b', 'admin-b', ['TENANT_ADMIN']);
+      const teacher = await token(tenantId, 'teacher-a', ['TEACHER']);
+      const { course, year } = await createStructure(
+        admin,
+        '2027',
+        '1° Básico A',
+        'Lenguaje',
+      );
+      const { course: otherCourse } = await createStructure(
+        otherAdmin,
+        '2027',
+        '1° Básico A',
+        'Lenguaje',
+      );
+      const projection = vi
+        .spyOn(application.get(FinancialProjectionConfigService), 'enabled')
+        .mockReturnValue(true);
+      const snapshots = application.get(FinancialProjectionProducerService);
+      const path = '/api/v1/student-admissions/provisional';
+      const first = { firstName: 'Alumna', lastName: 'Ejemplo Uno' };
+      const second = { firstName: 'Alumno', lastName: 'Ejemplo Dos' };
+      const input = { courseId: course.id, students: [first, second] };
+      const submit = (accessToken: string, key: string, data = input) =>
+        api(accessToken).post(path).set('Idempotency-Key', key).send(data);
+      const identifier = { nationalIdType: 'RUN', nationalId: '11.111.111-1' };
+      try {
+        await submit(teacher, 'intake-teacher').expect(403);
+        await submit(admin, 'intake-cross-tenant', {
+          ...input,
+          courseId: otherCourse.id,
+        }).expect(404);
+        await api(admin).post(path).send(input).expect(400);
+        await submit(admin, 'intake-input-duplicates', {
+          ...input,
+          students: [first, first],
+        }).expect(400);
+
+        const imported = await submit(admin, 'intake-1').expect(201);
+        expect(imported.body).toEqual({ created: 2, previouslyImported: 0 });
+        expect((await submit(admin, 'intake-1').expect(201)).body).toEqual(
+          imported.body,
+        );
+        expect(
+          (
+            await submit(admin, 'intake-2', {
+              ...input,
+              students: [second, first],
+            }).expect(201)
+          ).body,
+        ).toEqual({ created: 0, previouslyImported: 2 });
+
+        const listed = await api(admin)
+          .get('/api/v1/students')
+          .query({ academicYearId: year.id })
+          .expect(200);
+        expect(listed.body.items).toHaveLength(2);
+        for (const item of listed.body.items) {
+          expect(item).toMatchObject({
+            identificationPending: true,
+            yearEnrollment: { courseId: course.id },
+          });
+          expect(item).not.toHaveProperty('nationalId');
+        }
+        const student = listed.body.items.find(
+          (item: { firstName: string }) => item.firstName === first.firstName,
+        );
+        const nationalIdPath = `/api/v1/students/${student.id}/national-id`;
+        await api(teacher).put(nationalIdPath).send(identifier).expect(403);
+        await api(otherAdmin).put(nationalIdPath).send(identifier).expect(404);
+        await api(admin)
+          .put(nationalIdPath)
+          .send({ ...identifier, nationalId: '11.111.111-2' })
+          .expect(400);
+        await api(admin)
+          .put(`/api/v1/students/${student.id}/identity-link`)
+          .send({ identityUserId: 'pending-user' })
+          .expect(409);
+
+        // Updating a name reprojects eligible students only.
+        await patch(admin, `/api/v1/students/${student.id}`, {
+          firstName: 'Alumna Editada',
+        });
+        expect(await prisma.financialProjectionOutboxEvent.count()).toBe(0);
+        await snapshots.startSnapshot(tenantId);
+        expect(await prisma.financialProjectionSnapshotItem.count()).toBe(0);
+
+        const completed = await api(admin)
+          .put(nationalIdPath)
+          .send(identifier)
+          .expect(200);
+        expect(completed.body).not.toHaveProperty('identificationPending');
+        expect(completed.body).not.toHaveProperty('nationalId');
+        await api(admin).put(nationalIdPath).send(identifier).expect(200);
+        const otherStudent = listed.body.items.find(
+          (item: { id: string }) => item.id !== student.id,
+        );
+        const duplicate = await api(admin)
+          .put(`/api/v1/students/${otherStudent.id}/national-id`)
+          .send(identifier)
+          .expect(409);
+        expect(duplicate.body.error.code).toBe('STUDENT_NATIONAL_ID_EXISTS');
+
+        const events = await prisma.financialProjectionOutboxEvent.findMany();
+        expect(events).toHaveLength(1);
+        expect(events[0]?.payload).toMatchObject({
+          operation: 'UPSERT',
+          academicStudentId: student.id,
+          student: {
+            nationalIdType: 'RUN',
+            nationalId: '111111111',
+            firstName: 'Alumna Editada',
+          },
+        });
+        expect(
+          await prisma.courseEnrollment.count({
+            where: { paymentConfirmation: 'PENDING_PAYMENT' },
+          }),
+        ).toBe(2);
+        await snapshots.startSnapshot(tenantId);
+        expect(await prisma.financialProjectionSnapshotItem.count()).toBe(1);
+        expect(
+          audit.events.filter(
+            ({ action }) => action === 'STUDENT_NATIONAL_ID_COMPLETED',
+          ),
+        ).toHaveLength(1);
+        expect(JSON.stringify(audit.events)).not.toContain('111111111');
+
+        const pending = await api(admin)
+          .get('/api/v1/students')
+          .query({ academicYearId: year.id, identificationPending: 'true' })
+          .expect(200);
+        expect(pending.body.items.map((item: { id: string }) => item.id)).toEqual(
+          [otherStudent.id],
+        );
+
+        identityInternal.sessionResponse = {
+          active: false,
+          identityUserId: 'admin-a',
+          membershipActive: false,
+          membershipId: `membership-${tenantId}-admin-a`,
+          sessionActive: false,
+          sessionId: `session-${tenantId}-admin-a`,
+          tenantId,
+        };
+        await submit(admin, 'intake-revoked').expect(403);
+        await api(admin)
+          .put(`/api/v1/students/${otherStudent.id}/national-id`)
+          .send({ nationalIdType: 'IPE', nationalId: 'QA-8910' })
+          .expect(403);
+      } finally {
+        projection.mockRestore();
+      }
     });
 
     it('scopes admission identifiers, courses and permissions to the trusted tenant', async () => {

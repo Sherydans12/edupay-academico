@@ -12,12 +12,14 @@ import {
   AcademicContextController,
 } from './academic.controller';
 import { AcademicService } from './academic.service';
+import { EnrollmentPaymentConfirmationService } from './enrollment-payment-confirmation.service';
 
 @Module({
   imports: [SecurityFoundationModule, FinancialProjectionContractModule],
   controllers: [AcademicAdminController, AcademicContextController],
   providers: [
     AcademicService,
+    EnrollmentPaymentConfirmationService,
     CommandIdempotencyService,
     CorrelatedAcademicAuditLogger,
     {

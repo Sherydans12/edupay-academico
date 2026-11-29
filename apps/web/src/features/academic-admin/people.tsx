@@ -1,6 +1,11 @@
 'use client';
 
 import {
+  STUDENT_NATIONAL_ID_EXISTS,
+  studentNationalIdLookupSchema,
+  type StudentNationalIdLookup,
+} from '@edupay/contracts';
+import {
   Alert,
   Badge,
   Button,
@@ -16,7 +21,10 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import type { AcademicApiClient } from '@/api/academic-client';
+import {
+  AcademicApiError,
+  type AcademicApiClient,
+} from '@/api/academic-client';
 import {
   AccountProvisioning,
   type AccountProvisioningActions,
@@ -121,7 +129,11 @@ export function PersonForm({
   );
 }
 
-export type StudentStatusFilter = '' | 'ACTIVE' | 'INACTIVE';
+export type StudentStatusFilter =
+  | ''
+  | 'ACTIVE'
+  | 'INACTIVE'
+  | 'IDENTIFICATION_PENDING';
 
 export interface StudentListPage {
   items: AdminData['students'];
@@ -190,6 +202,10 @@ export function StudentsView({
   const [editEmail, setEditEmail] = useState('');
   const [editError, setEditError] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [identifying, setIdentifying] = useState<
+    AdminData['students'][number] | null
+  >(null);
+  const [identificationSaved, setIdentificationSaved] = useState(false);
 
   const cursor = pageCursors[pageIndex];
   const filtered = Boolean(query) || Boolean(status);
@@ -231,8 +247,11 @@ export function StudentsView({
         .listStudents(
           query || undefined,
           cursor,
-          status || undefined,
+          status === 'ACTIVE' || status === 'INACTIVE' ? status : undefined,
           academicYear?.id,
+          ...(status === 'IDENTIFICATION_PENDING'
+            ? ([true] as const)
+            : ([] as const)),
         )
         .then((result) => {
           if (sequence !== requestSequence.current) return;
@@ -323,6 +342,11 @@ export function StudentsView({
 
   return (
     <div className="people-subview">
+      {identificationSaved ? (
+        <Alert title="Identificación registrada" tone="success">
+          BL-002 podrá recibir la ficha para que vincules sus apoderados.
+        </Alert>
+      ) : null}
       <div className="section-heading">
         <div>
           <h2>Alumnos</h2>
@@ -359,6 +383,7 @@ export function StudentsView({
           <option value="">Todos</option>
           <option value="ACTIVE">Activos</option>
           <option value="INACTIVE">Inactivos</option>
+          <option value="IDENTIFICATION_PENDING">Identificación pendiente</option>
         </Select>
         {searchPending || loadingPage ? (
           <span
@@ -426,19 +451,40 @@ export function StudentsView({
                 ) : null}
                 <td data-label="Estado">
                   <Badge
-                    tone={student.status === 'ACTIVE' ? 'success' : 'neutral'}
+                    tone={
+                      student.identificationPending
+                        ? 'warning'
+                        : student.status === 'ACTIVE'
+                          ? 'success'
+                          : 'neutral'
+                    }
                   >
-                    {statusLabel(student.status)}
+                    {student.identificationPending
+                      ? 'Identificación pendiente'
+                      : statusLabel(student.status)}
                   </Badge>
                 </td>
                 <td data-label="Acceso a la plataforma">
-                  <AccountProvisioning
-                    api={api}
-                    identityActions={identityActions}
-                    kind="student"
-                    person={student}
-                    onLinked={refreshAfterSave}
-                  />
+                  {student.identificationPending ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setIdentificationSaved(false);
+                        setIdentifying(student);
+                      }}
+                    >
+                      Registrar RUN o IPE
+                    </Button>
+                  ) : (
+                    <AccountProvisioning
+                      api={api}
+                      identityActions={identityActions}
+                      kind="student"
+                      person={student}
+                      onLinked={refreshAfterSave}
+                    />
+                  )}
                 </td>
                 <td data-label="Acciones">
                   <Button
@@ -495,6 +541,18 @@ export function StudentsView({
         </div>
       ) : null}
 
+      {identifying ? (
+        <StudentIdentificationDialog
+          api={api}
+          student={identifying}
+          onClose={() => setIdentifying(null)}
+          onSaved={() => {
+            setIdentifying(null);
+            setIdentificationSaved(true);
+            refreshAfterSave();
+          }}
+        />
+      ) : null}
       {editStudent ? (
         <Dialog
           description={
@@ -561,6 +619,111 @@ export function StudentsView({
         </Dialog>
       ) : null}
     </div>
+  );
+}
+
+function StudentIdentificationDialog({
+  api,
+  student,
+  onClose,
+  onSaved,
+}: {
+  api: AcademicApiClient;
+  student: AdminData['students'][number];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [nationalIdType, setNationalIdType] =
+    useState<StudentNationalIdLookup['nationalIdType']>('RUN');
+  const [nationalId, setNationalId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    const parsed = studentNationalIdLookupSchema.safeParse({
+      nationalIdType,
+      nationalId,
+    });
+    if (!parsed.success) {
+      setError(
+        nationalIdType === 'RUN'
+          ? 'Revisa el RUN y su dígito verificador.'
+          : 'Revisa el IPE. Ingresa solo letras y números.',
+      );
+      return;
+    }
+    setError('');
+    setSaving(true);
+    try {
+      await api.completeStudentIdentification(student.id, parsed.data);
+      onSaved();
+    } catch (cause) {
+      setError(
+        cause instanceof AcademicApiError &&
+          cause.code === STUDENT_NATIONAL_ID_EXISTS
+          ? 'Ese identificador ya pertenece a otra ficha del colegio. Revisa ambas fichas antes de continuar.'
+          : errorMessage(cause).message,
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      title="Registrar RUN o IPE"
+      description={`${student.firstName} ${student.lastName}. Al guardar, la ficha queda disponible para su envío a BL-002.`}
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose();
+      }}
+    >
+      <form className="academic-form" onSubmit={save}>
+        <Select
+          id="student-identification-kind"
+          label="Tipo de identificación"
+          value={nationalIdType}
+          disabled={saving}
+          onChange={(event) => {
+            setNationalIdType(event.target.value === 'IPE' ? 'IPE' : 'RUN');
+            setNationalId('');
+            setError('');
+          }}
+        >
+          <option value="RUN">RUN</option>
+          <option value="IPE">IPE</option>
+        </Select>
+        <Input
+          id="student-identification-value"
+          label={nationalIdType}
+          value={nationalId}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={32}
+          required
+          disabled={saving}
+          onChange={(event) => {
+            setNationalId(event.target.value);
+            setError('');
+          }}
+        />
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className="provisioning-actions">
+          <Button variant="secondary" disabled={saving} onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={saving}>
+            Guardar identificación
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

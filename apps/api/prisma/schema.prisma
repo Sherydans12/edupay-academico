@@ -40,6 +40,12 @@ enum RelationshipStatus {
   INACTIVE
 }
 
+enum EnrollmentPaymentConfirmation {
+  PENDING_PAYMENT
+  CONFIRMED
+  PAYMENT_REVIEW
+}
+
 enum LearningUnitStatus {
   DRAFT
   ACTIVE
@@ -387,10 +393,11 @@ model Student {
   firstName              String       @map("first_name") @db.VarChar(120)
   lastName               String       @map("last_name") @db.VarChar(120)
   email                  String?      @db.VarChar(320)
-  /// ADR-0024: RUN or IPE. Sensitive; admin-only, never logged or projected.
+  /// ADR-0024: RUN or IPE. Sensitive; shared only through the financial projection.
   nationalIdType         String?      @map("national_id_type") @db.VarChar(16)
   /// ADR-0024: normalized identifier, unique per tenant and type.
   nationalId             String?      @map("national_id") @db.VarChar(20)
+  provisionalIntakeKey   String?      @map("provisional_intake_key") @db.VarChar(64)
   status                 PersonStatus @default(ACTIVE)
   sourceUpdatedAt        DateTime?    @map("source_updated_at") @db.Timestamptz(3)
   lastSyncedAt           DateTime?    @map("last_synced_at") @db.Timestamptz(3)
@@ -412,6 +419,7 @@ model Student {
   @@unique([tenantId, identityUserId])
   @@unique([tenantId, source, externalReference])
   @@unique([tenantId, nationalIdType, nationalId])
+  @@unique([tenantId, provisionalIntakeKey])
   @@index([tenantId, status, lastName, firstName])
   @@map("students")
 }
@@ -494,6 +502,8 @@ model CourseEnrollment {
   source                           String             @default("MANUAL") @db.VarChar(80)
   externalReference                String?            @map("external_reference") @db.VarChar(420)
   status                           RelationshipStatus @default(ACTIVE)
+  paymentConfirmation              EnrollmentPaymentConfirmation? @map("payment_confirmation")
+  paymentObservedAt                DateTime? @map("payment_observed_at") @db.Timestamptz(3)
   lastSyncedAt                     DateTime?          @map("last_synced_at") @db.Timestamptz(3)
   financialProjectionVersion       BigInt             @default(1) @map("financial_projection_version")
   financialProjectionEffectiveFrom DateTime           @default(now()) @map("financial_projection_effective_from") @db.Timestamptz(3)
@@ -509,6 +519,7 @@ model CourseEnrollment {
   @@unique([tenantId, source, externalReference])
   @@index([tenantId, courseId, status, studentId])
   @@index([tenantId, studentId, status, courseId])
+  @@index([tenantId, paymentConfirmation, id])
   @@map("course_enrollments")
 }
 

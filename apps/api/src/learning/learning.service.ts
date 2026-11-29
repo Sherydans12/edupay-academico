@@ -6,6 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { withoutPendingEnrollmentPayment } from '../academic/enrollment-payment-access';
 import type {
   CreateLearningItem,
   CreateLearningUnit,
@@ -2085,6 +2086,7 @@ export class LearningService {
           tenantId: scope.tenantId,
           id: courseSubjectId,
           status: 'ACTIVE',
+          course: withoutPendingEnrollmentPayment(student.id),
           OR: [
             {
               defaultForCourse: true,

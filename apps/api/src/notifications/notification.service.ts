@@ -494,6 +494,13 @@ export class NotificationService {
       where: {
         tenantId,
         status: 'ACTIVE',
+        courseEnrollments: {
+          none: {
+            status: 'ACTIVE',
+            paymentConfirmation: 'PENDING_PAYMENT',
+            course: { courseSubjects: { some: { id: courseSubjectId } } },
+          },
+        },
         OR: [
           {
             subjectEnrollments: {
