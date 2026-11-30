@@ -3,6 +3,7 @@ import {
   provisionalStudentIntakeResultSchema,
   provisionalStudentIntakeSchema,
   studentAdmissionResultSchema,
+  studentDetailsSchema,
   studentNationalIdLookupResultSchema,
   studentNationalIdLookupSchema,
   type AdmitStudent,
@@ -926,6 +927,12 @@ export class AcademicApiClient {
       body: JSON.stringify(createStudentSchema.parse(input)),
     });
   }
+  getStudentDetails(id: string) {
+    return this.request(`students/${id}/details`, studentDetailsSchema, {
+      cache: 'no-store',
+    });
+  }
+
   updateStudent(id: string, input: UpdateStudent) {
     return this.request(`students/${id}`, studentSchema, {
       method: 'PATCH',

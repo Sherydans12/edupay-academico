@@ -61,6 +61,13 @@ export function canonicalStudentNationalId(
 
 const nationalIdInputSchema = z.string().trim().min(1).max(32);
 
+/** Detailed Académico response for a tenant administrator opening one record. */
+export const studentDetailsSchema = studentSchema.extend({
+  nationalIdType: studentNationalIdTypeSchema.nullable(),
+  nationalId: z.string().min(1).max(NATIONAL_ID_MAX_LENGTH).nullable(),
+});
+export type StudentDetails = z.infer<typeof studentDetailsSchema>;
+
 const studentNationalIdFields = {
   nationalIdType: studentNationalIdTypeSchema,
   nationalId: nationalIdInputSchema,

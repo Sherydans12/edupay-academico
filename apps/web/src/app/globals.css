@@ -6137,6 +6137,54 @@ a.submission-row:hover {
   flex-wrap: wrap;
   gap: 0.6rem;
 }
+.student-name-button {
+  min-block-size: 2.75rem;
+  align-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.student-details {
+  display: grid;
+  gap: 1.25rem;
+}
+.student-details__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 1rem 1.25rem;
+  margin: 0;
+}
+.student-details__fields dt {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.student-details__fields dd {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.student-details__actions {
+  align-items: center;
+}
+.student-details__payments {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  color: var(--brand-primary);
+  text-underline-offset: 0.18em;
+}
+.student-name-button:hover,
+.student-details__payments:hover {
+  color: var(--brand-primary-dark);
+}
 .provisioning-partial,
 .provisioning-complete {
   display: grid;

@@ -215,3 +215,16 @@ Límites conocidos de este corte:
   verlo en el listado de administración.
 - Las fichas `EDUPAY` y las `MANUAL` anteriores no tienen identificador y no se
   detectan como duplicadas hasta la conciliación del punto 5.
+
+### Consulta individual en Personas
+
+`GET /api/v1/students/:id/details` muestra al administrador del mismo tenant
+el RUN o IPE registrado en Académico. La respuesta indica
+`Cache-Control: private, no-store`. Los listados y las respuestas de
+admisión conservan sus contratos.
+
+La ficha de Personas reutiliza la edición de datos y el registro de
+identificación pendiente. Este último conserva la validación de unicidad y la
+proyección de matrículas activas a BL-002. En Pagos, **Nuevos desde Académico**
+es el punto de entrada para revisar la incorporación y vincular apoderados.
+El enlace abre la bandeja y omite identificadores del alumno en la URL.

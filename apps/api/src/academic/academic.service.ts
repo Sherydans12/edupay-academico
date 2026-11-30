@@ -740,6 +740,18 @@ export class AcademicService {
     return mapStudent(await this.student(scope, id));
   }
 
+  async getStudentDetails(
+    context: AcademicRequestContext,
+    id: string,
+  ): Promise<object> {
+    const record = await this.student(this.adminScope(context), id);
+    return {
+      ...mapStudent(record),
+      nationalIdType: record.nationalIdType,
+      nationalId: record.nationalId,
+    };
+  }
+
   async updateStudent(
     context: AcademicRequestContext,
     id: string,

@@ -1,11 +1,6 @@
 'use client';
 
 import {
-  STUDENT_NATIONAL_ID_EXISTS,
-  studentNationalIdLookupSchema,
-  type StudentNationalIdLookup,
-} from '@edupay/contracts';
-import {
   Alert,
   Badge,
   Button,
@@ -21,10 +16,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import {
-  AcademicApiError,
-  type AcademicApiClient,
-} from '@/api/academic-client';
+import type { AcademicApiClient } from '@/api/academic-client';
 import {
   AccountProvisioning,
   type AccountProvisioningActions,
@@ -42,6 +34,11 @@ import {
   AdminTabList,
   type AdminData,
 } from './shared';
+
+import {
+  StudentDetailsDialog,
+  type StudentDialogMode,
+} from './student-details';
 
 export function PersonForm({
   api,
@@ -130,10 +127,7 @@ export function PersonForm({
 }
 
 export type StudentStatusFilter =
-  | ''
-  | 'ACTIVE'
-  | 'INACTIVE'
-  | 'IDENTIFICATION_PENDING';
+  '' | 'ACTIVE' | 'INACTIVE' | 'IDENTIFICATION_PENDING';
 
 export interface StudentListPage {
   items: AdminData['students'];
@@ -194,18 +188,10 @@ export function StudentsView({
   // The parent already loaded the first unfiltered page; only request again
   // when the query, filter, page or refresh token changes.
   const lastRequestKey = useRef(studentListRequestKey('', '', undefined, 0));
-  const [editStudent, setEditStudent] = useState<
-    AdminData['students'][number] | null
-  >(null);
-  const [editFirstName, setEditFirstName] = useState('');
-  const [editLastName, setEditLastName] = useState('');
-  const [editEmail, setEditEmail] = useState('');
-  const [editError, setEditError] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [identifying, setIdentifying] = useState<
-    AdminData['students'][number] | null
-  >(null);
-  const [identificationSaved, setIdentificationSaved] = useState(false);
+  const [studentDialog, setStudentDialog] = useState<{
+    student: AdminData['students'][number];
+    mode: StudentDialogMode;
+  } | null>(null);
 
   const cursor = pageCursors[pageIndex];
   const filtered = Boolean(query) || Boolean(status);
@@ -303,33 +289,6 @@ export function StudentsView({
     onSaved();
   }
 
-  async function handleUpdateStudent(e: FormEvent) {
-    e.preventDefault();
-    if (!editStudent) return;
-    setSavingEdit(true);
-    setEditError('');
-    try {
-      if (editStudent.source === 'EDUPAY') {
-        // Name is managed by EduPay; only email can be modified
-        await api.updateStudent(editStudent.id, {
-          email: editEmail.trim() || null,
-        });
-      } else {
-        await api.updateStudent(editStudent.id, {
-          firstName: editFirstName.trim(),
-          lastName: editLastName.trim(),
-          email: editEmail.trim() || null,
-        });
-      }
-      setEditStudent(null);
-      refreshAfterSave();
-    } catch (err) {
-      setEditError(errorMessage(err).message);
-    } finally {
-      setSavingEdit(false);
-    }
-  }
-
   const resultNoun = filtered ? 'resultados' : 'alumnos';
   const pageLabel =
     totalPages !== undefined && pageIndex + 1 <= totalPages
@@ -342,11 +301,6 @@ export function StudentsView({
 
   return (
     <div className="people-subview">
-      {identificationSaved ? (
-        <Alert title="Identificación registrada" tone="success">
-          BL-002 podrá recibir la ficha para que vincules sus apoderados.
-        </Alert>
-      ) : null}
       <div className="section-heading">
         <div>
           <h2>Alumnos</h2>
@@ -383,7 +337,9 @@ export function StudentsView({
           <option value="">Todos</option>
           <option value="ACTIVE">Activos</option>
           <option value="INACTIVE">Inactivos</option>
-          <option value="IDENTIFICATION_PENDING">Identificación pendiente</option>
+          <option value="IDENTIFICATION_PENDING">
+            Identificación pendiente
+          </option>
         </Select>
         {searchPending || loadingPage ? (
           <span
@@ -429,9 +385,15 @@ export function StudentsView({
               <tr key={student.id}>
                 <td data-label="Alumno">
                   <span className="person-cell">
-                    <strong>
+                    <button
+                      className="student-name-button"
+                      onClick={() =>
+                        setStudentDialog({ student, mode: 'view' })
+                      }
+                      type="button"
+                    >
                       {student.firstName} {student.lastName}
-                    </strong>
+                    </button>
                     <small>
                       {recordOriginLabel(student)}
                       {student.email ? ` · ${student.email}` : ''}
@@ -469,10 +431,9 @@ export function StudentsView({
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => {
-                        setIdentificationSaved(false);
-                        setIdentifying(student);
-                      }}
+                      onClick={() =>
+                        setStudentDialog({ student, mode: 'identify' })
+                      }
                     >
                       Registrar RUN o IPE
                     </Button>
@@ -490,13 +451,11 @@ export function StudentsView({
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => {
-                      setEditStudent(student);
-                      setEditFirstName(student.firstName);
-                      setEditLastName(student.lastName);
-                      setEditEmail(student.email ?? '');
-                      setEditError('');
-                    }}
+                    disabled={
+                      student.source === 'EDUPAY' &&
+                      Boolean(student.identityUserId)
+                    }
+                    onClick={() => setStudentDialog({ student, mode: 'edit' })}
                   >
                     Editar
                   </Button>
@@ -541,189 +500,18 @@ export function StudentsView({
         </div>
       ) : null}
 
-      {identifying ? (
-        <StudentIdentificationDialog
+      {studentDialog ? (
+        <StudentDetailsDialog
           api={api}
-          student={identifying}
-          onClose={() => setIdentifying(null)}
-          onSaved={() => {
-            setIdentifying(null);
-            setIdentificationSaved(true);
-            refreshAfterSave();
-          }}
+          initialMode={studentDialog.mode}
+          key={studentDialog.student.id}
+          onClose={() => setStudentDialog(null)}
+          onSaved={refreshAfterSave}
+          selected={studentDialog.student}
+          yearLabel={academicYear?.label}
         />
-      ) : null}
-      {editStudent ? (
-        <Dialog
-          description={
-            editStudent.source === 'EDUPAY'
-              ? 'Los nombres son autoritativos desde EduPay y no se pueden modificar. Puedes actualizar el correo de contacto.'
-              : 'Edita los datos del alumno registrado manualmente.'
-          }
-          onOpenChange={(open) => !open && setEditStudent(null)}
-          open={Boolean(editStudent)}
-          title="Editar alumno"
-        >
-          <form className="academic-form" onSubmit={handleUpdateStudent}>
-            {editStudent.source === 'EDUPAY' ? (
-              <Alert title="Registro gestionado por EduPay" tone="info">
-                El nombre y apellido provienen de la sincronización con EduPay y
-                se mantienen protegidos contra sobreescritura accidental.
-              </Alert>
-            ) : null}
-            {editStudent.identityUserId ? (
-              <Alert title="Cuenta vinculada con Identity" tone="info">
-                Esta cuenta ya tiene acceso de Identity vinculado. El correo de
-                inicio de sesión es gestionado autoritativamente por Identity y
-                no puede modificarse de forma desacoplada desde Académico.
-              </Alert>
-            ) : null}
-            <Input
-              disabled={editStudent.source === 'EDUPAY'}
-              id="edit-student-firstname"
-              label="Nombres"
-              required
-              value={editFirstName}
-              onChange={(e) => setEditFirstName(e.target.value)}
-            />
-            <Input
-              disabled={editStudent.source === 'EDUPAY'}
-              id="edit-student-lastname"
-              label="Apellidos"
-              required
-              value={editLastName}
-              onChange={(e) => setEditLastName(e.target.value)}
-            />
-            <Input
-              disabled={Boolean(editStudent.identityUserId)}
-              id="edit-student-email"
-              label="Correo electrónico"
-              type="email"
-              value={editEmail}
-              onChange={(e) => setEditEmail(e.target.value)}
-            />
-            {editError ? (
-              <p className="form-error" role="alert">
-                {editError}
-              </p>
-            ) : null}
-            <div className="provisioning-actions">
-              <Button variant="secondary" onClick={() => setEditStudent(null)}>
-                Cancelar
-              </Button>
-              <Button loading={savingEdit} type="submit">
-                Guardar cambios
-              </Button>
-            </div>
-          </form>
-        </Dialog>
       ) : null}
     </div>
-  );
-}
-
-function StudentIdentificationDialog({
-  api,
-  student,
-  onClose,
-  onSaved,
-}: {
-  api: AcademicApiClient;
-  student: AdminData['students'][number];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [nationalIdType, setNationalIdType] =
-    useState<StudentNationalIdLookup['nationalIdType']>('RUN');
-  const [nationalId, setNationalId] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (saving) return;
-    const parsed = studentNationalIdLookupSchema.safeParse({
-      nationalIdType,
-      nationalId,
-    });
-    if (!parsed.success) {
-      setError(
-        nationalIdType === 'RUN'
-          ? 'Revisa el RUN y su dígito verificador.'
-          : 'Revisa el IPE. Ingresa solo letras y números.',
-      );
-      return;
-    }
-    setError('');
-    setSaving(true);
-    try {
-      await api.completeStudentIdentification(student.id, parsed.data);
-      onSaved();
-    } catch (cause) {
-      setError(
-        cause instanceof AcademicApiError &&
-          cause.code === STUDENT_NATIONAL_ID_EXISTS
-          ? 'Ese identificador ya pertenece a otra ficha del colegio. Revisa ambas fichas antes de continuar.'
-          : errorMessage(cause).message,
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      title="Registrar RUN o IPE"
-      description={`${student.firstName} ${student.lastName}. Al guardar, la ficha queda disponible para su envío a BL-002.`}
-      onOpenChange={(open) => {
-        if (!open && !saving) onClose();
-      }}
-    >
-      <form className="academic-form" onSubmit={save}>
-        <Select
-          id="student-identification-kind"
-          label="Tipo de identificación"
-          value={nationalIdType}
-          disabled={saving}
-          onChange={(event) => {
-            setNationalIdType(event.target.value === 'IPE' ? 'IPE' : 'RUN');
-            setNationalId('');
-            setError('');
-          }}
-        >
-          <option value="RUN">RUN</option>
-          <option value="IPE">IPE</option>
-        </Select>
-        <Input
-          id="student-identification-value"
-          label={nationalIdType}
-          value={nationalId}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={32}
-          required
-          disabled={saving}
-          onChange={(event) => {
-            setNationalId(event.target.value);
-            setError('');
-          }}
-        />
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div className="provisioning-actions">
-          <Button variant="secondary" disabled={saving} onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button type="submit" loading={saving}>
-            Guardar identificación
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   );
 }
 

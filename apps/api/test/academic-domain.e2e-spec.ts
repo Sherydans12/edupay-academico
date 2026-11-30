@@ -1770,6 +1770,19 @@ describe.runIf(testDatabaseUrl)(
           (item: { firstName: string }) => item.firstName === first.firstName,
         );
         const nationalIdPath = `/api/v1/students/${student.id}/national-id`;
+        const detailsPath = `/api/v1/students/${student.id}/details`;
+        await api(teacher).get(detailsPath).expect(403);
+        await api(otherAdmin).get(detailsPath).expect(404);
+        const details = await api(admin)
+          .get(detailsPath)
+          .expect('Cache-Control', 'private, no-store')
+          .expect(200);
+        expect(details.body).toMatchObject({
+          id: student.id,
+          nationalId: null,
+          nationalIdType: null,
+          identificationPending: true,
+        });
         await api(teacher).put(nationalIdPath).send(identifier).expect(403);
         await api(otherAdmin).put(nationalIdPath).send(identifier).expect(404);
         await api(admin)
@@ -1795,6 +1808,16 @@ describe.runIf(testDatabaseUrl)(
           .expect(200);
         expect(completed.body).not.toHaveProperty('identificationPending');
         expect(completed.body).not.toHaveProperty('nationalId');
+        expect(
+          (await api(admin).get(detailsPath).expect(200)).body,
+        ).toMatchObject({
+          nationalIdType: 'RUN',
+          nationalId: '111111111',
+        });
+        const summary = await api(admin)
+          .get(`/api/v1/students/${student.id}`)
+          .expect(200);
+        expect(summary.body).not.toHaveProperty('nationalId');
         await api(admin).put(nationalIdPath).send(identifier).expect(200);
         const otherStudent = listed.body.items.find(
           (item: { id: string }) => item.id !== student.id,
