@@ -350,6 +350,12 @@ function adminClient(
       createdAt: timestamp,
       updatedAt: timestamp,
     })),
+    getStudentDetails: vi.fn(async (studentId) => ({
+      ...(studentId === id ? studentEduPay : studentManual),
+      id: studentId,
+      nationalIdType: null,
+      nationalId: null,
+    })),
     updateStudent: vi.fn(async (stuId, input) => ({
       id: stuId,
       identityUserId: null,
@@ -1594,8 +1600,8 @@ describe('Academic admin screens', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toBeTruthy();
     expect(
-      screen.getByText(
-        /el nombre y apellido provienen de la sincronización con edupay/i,
+      await within(dialog).findByText(
+        /los nombres de esta ficha se gestionan en bl-002/i,
       ),
     ).toBeTruthy();
 
@@ -1632,7 +1638,9 @@ describe('Academic admin screens', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toBeTruthy();
     expect(
-      screen.getByText(/esta cuenta ya tiene acceso de identity vinculado/i),
+      await within(dialog).findByText(
+        /el correo de la cuenta vinculada se gestiona en identity/i,
+      ),
     ).toBeTruthy();
 
     const emailInput = within(dialog).getByDisplayValue(
@@ -1920,6 +1928,102 @@ describe('Academic admin screens', () => {
     expect(await screen.findByText(/229 alumnos.*Página 1 de 5/)).toBeTruthy();
   });
 
+  it('opens a student ficha by name and shows the identifier only inside it', async () => {
+    const getStudentDetails = vi.fn(async () => ({
+      ...studentManual,
+      nationalIdType: 'RUN' as const,
+      nationalId: '111111111',
+    }));
+    render(
+      <AcademicAdminScreen
+        api={adminClient({ getStudentDetails })}
+        view="people"
+      />,
+    );
+
+    const name = await screen.findByRole('button', { name: 'Violeta Parra' });
+    expect(screen.queryByText('11.111.111-1')).toBeNull();
+    expect(getStudentDetails).not.toHaveBeenCalled();
+    fireEvent.click(name);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Ficha del alumno',
+    });
+    expect(await within(dialog).findByText('11.111.111-1')).toBeTruthy();
+    expect(getStudentDetails).toHaveBeenCalledWith(studentManual.id);
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Editar datos' }),
+    );
+    expect(within(dialog).getByLabelText('Nombres')).toHaveProperty(
+      'value',
+      'Violeta',
+    );
+    expect(within(dialog).getByLabelText('Correo electrónico')).toHaveProperty(
+      'disabled',
+      true,
+    );
+  });
+
+  it('registers a provisional student IPE from the ficha and offers the BL-002 inbox', async () => {
+    const provisional = {
+      ...studentManual,
+      identityUserId: null,
+      identificationPending: true,
+    };
+    const completeStudentIdentification = vi.fn(async () => ({
+      ...studentManual,
+      identityUserId: null,
+    }));
+    const client = adminClient({
+      listStudents: vi.fn(async () => ({
+        items: [provisional],
+        nextCursor: null,
+      })),
+      getStudentDetails: vi.fn(async () => ({
+        ...provisional,
+        nationalIdType: null,
+        nationalId: null,
+      })),
+      completeStudentIdentification,
+    });
+    render(<AcademicAdminScreen api={client} view="people" />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Violeta Parra' }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Ficha del alumno',
+    });
+    fireEvent.click(
+      await within(dialog).findByRole('button', {
+        name: 'Registrar RUN o IPE',
+      }),
+    );
+    fireEvent.change(within(dialog).getByLabelText('Tipo de identificación'), {
+      target: { value: 'IPE' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('IPE'), {
+      target: { value: 'IPE123456' },
+    });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Guardar identificación' }),
+    );
+    expect(await within(dialog).findByText('IPE123456')).toBeTruthy();
+    expect(completeStudentIdentification).toHaveBeenCalledWith(
+      studentManual.id,
+      {
+        nationalIdType: 'IPE',
+        nationalId: 'IPE123456',
+      },
+    );
+    expect(
+      within(dialog).getByRole('link', {
+        name: 'Nuevos desde Académico en BL-002',
+      }),
+    ).toHaveProperty(
+      'href',
+      'https://edupay.baselogic.cl/alumnos/por-incorporar',
+    );
+  });
+
   it('does not present a page size as the student total when the API omits it', async () => {
     const client = adminClient({
       listStudents: vi.fn(async () => ({
@@ -1956,7 +2060,18 @@ describe('Academic admin screens', () => {
               totalCount: 51,
             },
     );
-    const client = adminClient({ listStudents });
+    const client = adminClient({
+      listStudents,
+      getStudentDetails: vi.fn(async () => ({
+        ...secondPageStudent,
+        nationalIdType: null,
+        nationalId: null,
+      })),
+      updateStudent: vi.fn(async (_id, input) => ({
+        ...secondPageStudent,
+        email: input.email ?? null,
+      })),
+    });
     render(<AcademicAdminScreen api={client} view="people" />);
 
     expect(await screen.findByText('51 alumnos · Página 1 de 2')).toBeTruthy();
@@ -1971,14 +2086,15 @@ describe('Academic admin screens', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    fireEvent.change(await screen.findByLabelText('Correo electrónico'), {
+      target: { value: 'matilde@example.test' },
+    });
     fireEvent.click(
       await screen.findByRole('button', { name: 'Guardar cambios' }),
     );
     await waitFor(() => {
       expect(client.updateStudent).toHaveBeenCalledWith(id3, {
-        firstName: 'Matilde',
-        lastName: 'Ladrón',
-        email: null,
+        email: 'matilde@example.test',
       });
     });
     await waitFor(() => {
@@ -1988,7 +2104,7 @@ describe('Academic admin screens', () => {
         ),
       ).toHaveLength(2);
     });
-    expect(screen.getByText('Matilde Ladrón')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Matilde Ladrón' })).toBeTruthy();
     expect(screen.getByText('51 alumnos · Página 2 de 2')).toBeTruthy();
     expect(
       screen.queryByLabelText('Cargando información académica'),

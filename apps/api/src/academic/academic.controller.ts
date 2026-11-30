@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   Param,
@@ -94,6 +95,7 @@ import {
   provisionalStudentIntakeResultSchema,
   provisionalStudentIntakeSchema,
   studentAdmissionResultSchema,
+  studentDetailsSchema,
   studentNationalIdLookupResultSchema,
   studentNationalIdLookupSchema,
 } from '@edupay/contracts';
@@ -246,6 +248,13 @@ export class AcademicAdminController {
   @ContractResponse(studentSchema)
   student(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.getStudent(this.context(), id);
+  }
+
+  @Get('students/:id/details')
+  @Header('Cache-Control', 'private, no-store')
+  @ContractResponse(studentDetailsSchema)
+  studentDetails(@Param('id', uuid) id: string): Promise<object> {
+    return this.academics.getStudentDetails(this.context(), id);
   }
 
   @Patch('students/:id')

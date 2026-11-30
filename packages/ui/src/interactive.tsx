@@ -8,6 +8,7 @@ import { Button } from './components';
 export function Dialog({
   children,
   description,
+  dismissDisabled = false,
   onOpenChange,
   open: controlledOpen,
   openLabel,
@@ -15,6 +16,7 @@ export function Dialog({
 }: {
   children: ReactNode;
   description?: string;
+  dismissDisabled?: boolean;
   onOpenChange?: (open: boolean) => void;
   open?: boolean;
   openLabel?: string;
@@ -76,7 +78,10 @@ export function Dialog({
         aria-describedby={description ? descriptionId : undefined}
         aria-labelledby={titleId}
         aria-modal="true"
-        onCancel={() => setOpen(false)}
+        onCancel={(event) => {
+          if (dismissDisabled) event.preventDefault();
+          else setOpen(false);
+        }}
         onClose={() => setOpen(false)}
         ref={dialogRef}
       >
@@ -87,6 +92,7 @@ export function Dialog({
           </div>
           <Button
             aria-label="Cerrar diálogo"
+            disabled={dismissDisabled}
             onClick={() => setOpen(false)}
             size="icon"
             variant="ghost"
