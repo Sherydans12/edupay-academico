@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { academicYearSchema } from './academic.js';
 
 /**
  * Academic Financial Projection v2 is the outbound Académico -> Payments
@@ -11,6 +12,13 @@ import { z } from 'zod';
  * must not be logged, audited or echoed outside the records that need it.
  */
 export const ACADEMIC_FINANCIAL_PROJECTION_SCHEMA_VERSION = '2' as const;
+
+export const academicFinancialProjectionYearsSchema = z
+  .object({
+    canonicalTenantId: z.uuid(),
+    items: academicYearSchema.array(),
+  })
+  .strict();
 
 const canonicalTenantIdSchema = z.string().uuid();
 const academicEntityIdSchema = z.string().uuid();

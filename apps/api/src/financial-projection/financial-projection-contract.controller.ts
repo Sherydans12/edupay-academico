@@ -13,6 +13,7 @@ import {
   academicFinancialProjectionSnapshotPageSchema,
   academicFinancialProjectionSnapshotQuerySchema,
   academicFinancialProjectionSnapshotStartSchema,
+  academicFinancialProjectionYearsSchema,
   type AcademicFinancialProjectionSnapshotQuery,
 } from '@edupay/contracts';
 
@@ -35,6 +36,16 @@ import {
 @UseGuards(FinancialProjectionServiceAuthGuard)
 export class FinancialProjectionContractController {
   constructor(private readonly producer: FinancialProjectionProducerService) {}
+
+  @Get('academic-years')
+  @ApiOperation({
+    summary:
+      'List academic years for the authorized financial projection tenant',
+  })
+  @ContractResponse(academicFinancialProjectionYearsSchema)
+  listYears(@Req() request: FinancialProjectionRequest) {
+    return this.producer.listYears(this.canonicalTenantId(request));
+  }
 
   @Post('snapshots')
   @ApiOperation({

@@ -18,6 +18,7 @@ import {
 import type { Prisma } from '../generated/prisma/client';
 
 import { PrismaService } from '../persistence/prisma.service';
+import { mapAcademicYear } from '../academic/academic.mapper';
 import { FinancialProjectionConfigService } from './financial-projection-config.service';
 import {
   FinancialProjectionOutboxService,
@@ -37,6 +38,14 @@ export class FinancialProjectionProducerService {
     private readonly config: FinancialProjectionConfigService,
     private readonly outbox: FinancialProjectionOutboxService,
   ) {}
+
+  async listYears(canonicalTenantId: string) {
+    const years = await this.prisma.academicYear.findMany({
+      where: { tenantId: canonicalTenantId },
+      orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
+    });
+    return { canonicalTenantId, items: years.map(mapAcademicYear) };
+  }
 
   async startSnapshot(
     canonicalTenantId: string,
