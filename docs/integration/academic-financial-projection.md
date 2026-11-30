@@ -22,6 +22,18 @@ compatibilidad BL → Académico v1/v2.
 > nombre/RUN describen la fase 1B/1C y quedan sustituidas por la sección
 > [Contrato v2](#contrato-v2-adr-0025).
 
+## Catálogo de años para BL-002
+
+`GET /api/v1/integrations/financial-projection/academic-years` devuelve
+`{ canonicalTenantId, items }`. Incluye los años del colegio aunque aún no
+haya cursos o alumnos matriculados. Cada elemento usa el contrato de año de
+Académico con ID, etiqueta, fechas y estado.
+
+La misma credencial `BL_SHADOW` del snapshot determina el tenant. La ruta
+acepta credenciales de servicio y opera en modo lectura. BL-002 usa el
+catálogo para preparar tarifas y elegir un período de trabajo. Los eventos y
+snapshots de matrículas conservan el flujo de alumnos, cursos y matrículas.
+
 ## Contrato v2 (ADR-0025)
 
 ADR-0025 fija a Académico como autoridad de años, cursos, alumnos y

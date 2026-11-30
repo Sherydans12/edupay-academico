@@ -287,6 +287,47 @@ describe.runIf(Boolean(academicUrl && blUrl && blRoot))(
       vi.unstubAllEnvs();
     });
 
+    it('exposes an empty academic year only to the credential of its tenant', async () => {
+      const admin = await accessToken(tenantA, 'admin-a');
+      const year = await post(admin, '/api/v1/academic-years', {
+        label: '2090',
+        startDate: '2090-03-01',
+        endDate: '2090-12-20',
+      });
+      const url = `http://127.0.0.1:${academicPort}/api/v1/integrations/financial-projection/academic-years`;
+      const byService = (name: string, token: string) =>
+        fetch(url, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'X-EduPay-Service': 'BL_SHADOW',
+            'X-EduPay-Service-Key-Id': name,
+            'X-Tenant-Id': tenantA,
+          },
+        });
+      expect(
+        (await fetch(url, { headers: { Authorization: `Bearer ${admin}` } }))
+          .status,
+      ).toBe(401);
+      const own = await byService('academic-a', tokenA);
+      expect(own.status).toBe(200);
+      expect(await own.json()).toMatchObject({
+        canonicalTenantId: tenantA,
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            id: year.id,
+            label: '2090',
+            status: 'DRAFT',
+          }),
+        ]),
+      });
+      const other = await byService('academic-b', tokenB);
+      expect(other.status).toBe(200);
+      expect(await other.json()).toEqual({
+        canonicalTenantId: tenantB,
+        items: [],
+      });
+    });
+
     it('projects an HTTP-created enrollment through outbox and publisher without financial writes', async () => {
       const admin = await accessToken(tenantA, 'admin-a');
       const year = await post(admin, '/api/v1/academic-years', {
