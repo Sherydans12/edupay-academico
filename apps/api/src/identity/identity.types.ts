@@ -2,6 +2,7 @@ export const identityRoles = [
   'SYSTEM_ADMIN',
   'TENANT_ADMIN',
   'STAFF',
+  'DIRECTIVO',
   'TEACHER',
   'STUDENT',
   'GUARDIAN',

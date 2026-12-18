@@ -21,6 +21,8 @@ import {
   copyAcademicYearCoursesSchema,
   type CopyAcademicYearCourses,
   academicPreparationStatusSchema,
+  academicYearEnrollmentSummaryPageSchema,
+  academicYearEnrollmentSummaryQuerySchema,
   assignCourseSubjectTeachersSchema,
   courseEnrollmentSchema,
   courseEnrollmentPromotionResultSchema,
@@ -29,6 +31,7 @@ import {
   courseListQuerySchema,
   coursePageSchema,
   courseRosterPageSchema,
+  courseRosterQuerySchema,
   courseRosterSummarySchema,
   inconsistentCourseEnrollmentPageSchema,
   courseSchema,
@@ -50,12 +53,17 @@ import {
   personListQuerySchema,
   studentListQuerySchema,
   type StudentListQuery,
+  studentEffectiveCourseSubjectsQuerySchema,
+  studentEnrollmentHistoryPageSchema,
+  studentEnrollmentHistoryQuerySchema,
   studentPageSchema,
   studentSchema,
   studentSubjectEnrollmentSchema,
   subjectListQuerySchema,
   subjectPageSchema,
   subjectSchema,
+  teacherCourseSubjectsPageSchema,
+  teacherCourseSubjectsQuerySchema,
   teacherPageSchema,
   teacherSchema,
   tenantSchema,
@@ -66,8 +74,10 @@ import {
   updateSubjectSchema,
   updateTeacherSchema,
   verifiedIdentityLinkSchema,
+  type AcademicYearEnrollmentSummaryQuery,
   type AssignCourseSubjectTeachers,
   type CourseListQuery,
+  type CourseRosterQuery,
   type CourseSubjectListQuery,
   type CreateAcademicYear,
   type CreateCourse,
@@ -81,7 +91,10 @@ import {
   type CreateTeacher,
   type CursorQuery,
   type PersonListQuery,
+  type StudentEffectiveCourseSubjectsQuery,
+  type StudentEnrollmentHistoryQuery,
   type SubjectListQuery,
+  type TeacherCourseSubjectsQuery,
   type UpdateAcademicYear,
   type UpdateCourse,
   type UpdateCourseSubject,
@@ -119,6 +132,14 @@ import { AcademicService } from './academic.service';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
 
+/**
+ * ADR-0030: opens one handler to the read-only capability. The class keeps
+ * `AdministerAcademicStructure`, so a handler without this decorator (every
+ * mutation, the rollover draft and anything added later) stays administrator-only.
+ */
+const ReadAcademicStructure = () =>
+  RequireCapabilities(TenantCapability.ReadAcademicStructure);
+
 @ApiTags('Academic administration')
 @Controller()
 @RequireCapabilities(TenantCapability.AdministerAcademicStructure)
@@ -129,12 +150,14 @@ export class AcademicAdminController {
   ) {}
 
   @Get('tenant')
+  @ReadAcademicStructure()
   @ContractResponse(tenantSchema)
   tenant(): Promise<object> {
     return this.academics.currentTenant(this.context());
   }
 
   @Get('academic-preparation/status')
+  @ReadAcademicStructure()
   @RequireCurrentIdentityStatus()
   @ContractResponse(academicPreparationStatusSchema)
   academicPreparationStatus(): Promise<object> {
@@ -152,6 +175,7 @@ export class AcademicAdminController {
   }
 
   @Get('academic-years')
+  @ReadAcademicStructure()
   @ContractResponse(academicYearPageSchema)
   listAcademicYears(
     @Query(new ZodValidationPipe(cursorQuerySchema)) query: CursorQuery,
@@ -160,15 +184,32 @@ export class AcademicAdminController {
   }
 
   @Get('academic-years/:id')
+  @ReadAcademicStructure()
   @ContractResponse(academicYearSchema)
   academicYear(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.getAcademicYear(this.context(), id);
   }
 
   @Get('academic-years/:id/overview')
+  @ReadAcademicStructure()
   @ContractResponse(academicYearOverviewSchema)
   academicYearOverview(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.academicYearOverview(this.context(), id);
+  }
+
+  @Get('academic-years/:id/enrollment-summary')
+  @ReadAcademicStructure()
+  @ContractResponse(academicYearEnrollmentSummaryPageSchema)
+  academicYearEnrollmentSummary(
+    @Param('id', uuid) id: string,
+    @Query(new ZodValidationPipe(academicYearEnrollmentSummaryQuerySchema))
+    query: AcademicYearEnrollmentSummaryQuery,
+  ): Promise<object> {
+    return this.academics.academicYearEnrollmentSummary(
+      this.context(),
+      id,
+      query,
+    );
   }
 
   @Post('academic-years/:id/courses/copy')
@@ -203,6 +244,7 @@ export class AcademicAdminController {
   }
 
   @Get('courses')
+  @ReadAcademicStructure()
   @ContractResponse(coursePageSchema)
   listCourses(
     @Query(new ZodValidationPipe(courseListQuerySchema)) query: CourseListQuery,
@@ -211,6 +253,7 @@ export class AcademicAdminController {
   }
 
   @Get('courses/:id')
+  @ReadAcademicStructure()
   @ContractResponse(courseSchema)
   course(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.getCourse(this.context(), id);
@@ -236,6 +279,7 @@ export class AcademicAdminController {
   }
 
   @Get('students')
+  @ReadAcademicStructure()
   @ContractResponse(studentPageSchema)
   listStudents(
     @Query(new ZodValidationPipe(studentListQuerySchema))
@@ -245,12 +289,15 @@ export class AcademicAdminController {
   }
 
   @Get('students/:id')
+  @ReadAcademicStructure()
   @ContractResponse(studentSchema)
   student(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.getStudent(this.context(), id);
   }
 
   @Get('students/:id/details')
+  @ReadAcademicStructure()
+  @RequireCurrentIdentityStatus()
   @Header('Cache-Control', 'private, no-store')
   @ContractResponse(studentDetailsSchema)
   studentDetails(@Param('id', uuid) id: string): Promise<object> {
@@ -296,9 +343,29 @@ export class AcademicAdminController {
   }
 
   @Get('students/:id/effective-course-subjects')
+  @ReadAcademicStructure()
   @ContractResponse(courseSubjectSchema.array())
-  effectiveSubjects(@Param('id', uuid) id: string): Promise<object[]> {
-    return this.academics.effectiveCourseSubjectsForStudent(this.context(), id);
+  effectiveSubjects(
+    @Param('id', uuid) id: string,
+    @Query(new ZodValidationPipe(studentEffectiveCourseSubjectsQuerySchema))
+    query: StudentEffectiveCourseSubjectsQuery,
+  ): Promise<object[]> {
+    return this.academics.effectiveCourseSubjectsForStudent(
+      this.context(),
+      id,
+      query,
+    );
+  }
+
+  @Get('students/:id/enrollments')
+  @ReadAcademicStructure()
+  @ContractResponse(studentEnrollmentHistoryPageSchema)
+  studentEnrollments(
+    @Param('id', uuid) id: string,
+    @Query(new ZodValidationPipe(studentEnrollmentHistoryQuerySchema))
+    query: StudentEnrollmentHistoryQuery,
+  ): Promise<object> {
+    return this.academics.studentEnrollmentHistory(this.context(), id, query);
   }
 
   @Post('teachers')
@@ -311,6 +378,7 @@ export class AcademicAdminController {
   }
 
   @Get('teachers')
+  @ReadAcademicStructure()
   @ContractResponse(teacherPageSchema)
   listTeachers(
     @Query(new ZodValidationPipe(personListQuerySchema)) query: PersonListQuery,
@@ -319,9 +387,21 @@ export class AcademicAdminController {
   }
 
   @Get('teachers/:id')
+  @ReadAcademicStructure()
   @ContractResponse(teacherSchema)
   teacher(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.getTeacher(this.context(), id);
+  }
+
+  @Get('teachers/:id/course-subjects')
+  @ReadAcademicStructure()
+  @ContractResponse(teacherCourseSubjectsPageSchema)
+  teacherCourseSubjects(
+    @Param('id', uuid) id: string,
+    @Query(new ZodValidationPipe(teacherCourseSubjectsQuerySchema))
+    query: TeacherCourseSubjectsQuery,
+  ): Promise<object> {
+    return this.academics.teacherCourseSubjects(this.context(), id, query);
   }
 
   @Patch('teachers/:id')
@@ -372,6 +452,7 @@ export class AcademicAdminController {
   }
 
   @Get('subjects')
+  @ReadAcademicStructure()
   @ContractResponse(subjectPageSchema)
   listSubjects(
     @Query(new ZodValidationPipe(subjectListQuerySchema))
@@ -381,6 +462,7 @@ export class AcademicAdminController {
   }
 
   @Get('subjects/:id')
+  @ReadAcademicStructure()
   @ContractResponse(subjectSchema)
   subject(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.getSubject(this.context(), id);
@@ -407,6 +489,7 @@ export class AcademicAdminController {
   }
 
   @Get('course-subjects')
+  @ReadAcademicStructure()
   @ContractResponse(courseSubjectPageSchema)
   listCourseSubjects(
     @Query(new ZodValidationPipe(courseSubjectListQuerySchema))
@@ -437,9 +520,14 @@ export class AcademicAdminController {
     return this.academics.admitStudent(this.context(idempotencyKey), input);
   }
 
+  // The only non-GET handler open to the read capability (ADR-0030 §3.B): the
+  // identifier travels in the body, the lookup has no side effect, and it is
+  // audited without storing the RUN/IPE.
   @Post('student-admissions/lookup')
+  @ReadAcademicStructure()
   @HttpCode(200)
   @RequireCurrentIdentityStatus()
+  @Header('Cache-Control', 'private, no-store')
   @ContractBody(studentNationalIdLookupSchema)
   @ContractResponse(studentNationalIdLookupResultSchema)
   lookupStudentByNationalId(
@@ -552,6 +640,7 @@ export class AcademicAdminController {
   }
 
   @Get('course-enrollments/inconsistent')
+  @ReadAcademicStructure()
   @ContractResponse(inconsistentCourseEnrollmentPageSchema)
   inconsistentCourseEnrollments(
     @Query(new ZodValidationPipe(cursorQuerySchema)) query: CursorQuery,
@@ -566,15 +655,18 @@ export class AcademicAdminController {
   }
 
   @Get('courses/:id/roster')
+  @ReadAcademicStructure()
   @ContractResponse(courseRosterPageSchema)
   courseRoster(
     @Param('id', uuid) id: string,
-    @Query(new ZodValidationPipe(cursorQuerySchema)) query: CursorQuery,
+    @Query(new ZodValidationPipe(courseRosterQuerySchema))
+    query: CourseRosterQuery,
   ): Promise<object> {
     return this.academics.courseRoster(this.context(), id, query);
   }
 
   @Get('courses/:id/roster/summary')
+  @ReadAcademicStructure()
   @ContractResponse(courseRosterSummarySchema)
   courseRosterSummary(@Param('id', uuid) id: string): Promise<object> {
     return this.academics.courseRosterSummary(this.context(), id);
@@ -613,6 +705,7 @@ export class AcademicAdminController {
   }
 
   @Get('course-subjects/:id/teachers')
+  @ReadAcademicStructure()
   @ContractResponse(courseSubjectTeacherSchema.array())
   assignedTeachers(@Param('id', uuid) id: string): Promise<object[]> {
     return this.academics.assignedTeachers(this.context(), id);

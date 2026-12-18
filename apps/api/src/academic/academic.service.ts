@@ -13,7 +13,9 @@ import {
   canonicalStudentNationalId,
   courseEnrollmentPromotionRosterLimit,
   courseRolloverDraftResponseSchema,
+  maxSearchTokens,
   promoteCourseEnrollmentsSchema,
+  searchTokens,
   STUDENT_NATIONAL_ID_EXISTS,
 } from '@edupay/contracts';
 import type {
@@ -26,6 +28,8 @@ import type {
 } from '@edupay/contracts';
 import type {
   AcademicPreparationStatus,
+  AcademicYearEnrollmentSummaryPage,
+  AcademicYearEnrollmentSummaryQuery,
   AcademicYearOverview,
   CopyAcademicYearCourses,
   CopyAcademicYearCoursesResult,
@@ -43,6 +47,7 @@ import type {
   CourseRosterItem,
   CourseEnrollmentPromotionResult,
   CourseRosterPage,
+  CourseRosterQuery,
   CourseRosterSummary,
   CursorQuery,
   InconsistentCourseEnrollmentPage,
@@ -50,8 +55,13 @@ import type {
   PersonListQuery,
   PromoteCourseEnrollments,
   SaveCourseRolloverDraft,
+  StudentEffectiveCourseSubjectsQuery,
+  StudentEnrollmentHistoryPage,
+  StudentEnrollmentHistoryQuery,
   StudentListQuery,
   SubjectListQuery,
+  TeacherCourseSubjectsPage,
+  TeacherCourseSubjectsQuery,
   UpdateAcademicYear,
   UpdateCourse,
   UpdateCourseSubject,
@@ -63,10 +73,10 @@ import type {
 import { AuthorizationService } from '../authorization/authorization.service';
 import { requireAcademicYearMutable } from './academic-year.policy';
 import { TenantCapability } from '../authorization/authorization.types';
-import type {
-  AcademicYearStatus,
-  CourseStatus,
+import {
   Prisma,
+  type AcademicYearStatus,
+  type CourseStatus,
 } from '../generated/prisma/client';
 import { PrismaService } from '../persistence/prisma.service';
 import { TenantQueryScope } from '../persistence/tenant-query-scope';
@@ -180,7 +190,7 @@ export class AcademicService {
   ) {}
 
   async currentTenant(context: AcademicRequestContext): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: scope.tenantId },
     });
@@ -195,7 +205,7 @@ export class AcademicService {
   async academicPreparationStatus(
     context: AcademicRequestContext,
   ): Promise<AcademicPreparationStatus> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     const years = await this.prisma.academicYear.findMany({
       where: { tenantId: scope.tenantId },
       select: { id: true, status: true },
@@ -261,7 +271,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: CursorQuery,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     if (query.cursor) {
       await this.requireCursor(
         this.prisma.academicYear.findFirst({
@@ -285,7 +295,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     id: string,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     return mapAcademicYear(await this.academicYear(scope, id));
   }
 
@@ -293,38 +303,78 @@ export class AcademicService {
     context: AcademicRequestContext,
     id: string,
   ): Promise<AcademicYearOverview> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     await this.academicYear(scope, id);
-    const [courseGroups, activeEnrollments, sourceManagedActiveEnrollments] =
-      await Promise.all([
-        this.prisma.course.groupBy({
-          by: ['status'],
-          where: { tenantId: scope.tenantId, academicYearId: id },
-          _count: { _all: true },
-        }),
-        this.prisma.courseEnrollment.count({
-          where: {
-            tenantId: scope.tenantId,
-            status: 'ACTIVE',
-            student: { status: 'ACTIVE' },
-            course: { academicYearId: id },
+    const activeYearEnrollments = {
+      tenantId: scope.tenantId,
+      status: 'ACTIVE' as const,
+      student: { status: 'ACTIVE' as const },
+      course: { academicYearId: id },
+    };
+    // Every figure is aggregated in SQL; no enrollment row is loaded.
+    const [
+      courseGroups,
+      activeEnrollments,
+      sourceManagedActiveEnrollments,
+      paymentGroups,
+      activeTeachers,
+      identificationPendingStudents,
+      inconsistentEnrollments,
+    ] = await Promise.all([
+      this.prisma.course.groupBy({
+        by: ['status'],
+        where: { tenantId: scope.tenantId, academicYearId: id },
+        _count: { _all: true },
+      }),
+      this.prisma.courseEnrollment.count({ where: activeYearEnrollments }),
+      this.prisma.courseEnrollment.count({
+        where: {
+          ...activeYearEnrollments,
+          OR: [
+            { source: { not: MANUAL_SOURCE } },
+            { student: { source: EDUPAY_SOURCE } },
+          ],
+        },
+      }),
+      this.prisma.courseEnrollment.groupBy({
+        by: ['paymentConfirmation'],
+        where: activeYearEnrollments,
+        _count: { _all: true },
+      }),
+      this.prisma.teacher.count({
+        where: { tenantId: scope.tenantId, status: 'ACTIVE' },
+      }),
+      this.prisma.student.count({
+        where: {
+          tenantId: scope.tenantId,
+          status: 'ACTIVE',
+          provisionalIntakeKey: { not: null },
+          nationalId: null,
+          courseEnrollments: {
+            some: {
+              tenantId: scope.tenantId,
+              status: 'ACTIVE',
+              course: { academicYearId: id },
+            },
           },
-        }),
-        this.prisma.courseEnrollment.count({
-          where: {
-            tenantId: scope.tenantId,
-            status: 'ACTIVE',
-            student: { status: 'ACTIVE' },
-            course: { academicYearId: id },
-            OR: [
-              { source: { not: MANUAL_SOURCE } },
-              { student: { source: EDUPAY_SOURCE } },
-            ],
-          },
-        }),
-      ]);
+        },
+      }),
+      this.prisma.courseEnrollment.count({
+        where: {
+          tenantId: scope.tenantId,
+          status: 'ACTIVE',
+          course: { academicYearId: id },
+          OR: [{ student: { status: 'INACTIVE' } }, { course: { status: 'ARCHIVED' } }],
+        },
+      }),
+    ]);
     const countFor = (status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED') =>
       courseGroups.find((group) => group.status === status)?._count._all ?? 0;
+    const paymentFor = (
+      status: 'CONFIRMED' | 'PENDING_PAYMENT' | 'PAYMENT_REVIEW' | null,
+    ) =>
+      paymentGroups.find((group) => group.paymentConfirmation === status)
+        ?._count._all ?? 0;
     return {
       academicYearId: id,
       courses: {
@@ -334,6 +384,124 @@ export class AcademicService {
       },
       activeEnrollments,
       sourceManagedActiveEnrollments,
+      paymentConfirmation: {
+        confirmed: paymentFor('CONFIRMED'),
+        pendingPayment: paymentFor('PENDING_PAYMENT'),
+        paymentReview: paymentFor('PAYMENT_REVIEW'),
+        unset: paymentFor(null),
+      },
+      activeTeachers,
+      identificationPendingStudents,
+      inconsistentEnrollments,
+    };
+  }
+
+  /**
+   * ADR-0030 §5.3: enrollment progress per course of one year. Three grouped
+   * aggregates cover the whole page, so the cost does not grow per course.
+   */
+  async academicYearEnrollmentSummary(
+    context: AcademicRequestContext,
+    academicYearId: string,
+    query: AcademicYearEnrollmentSummaryQuery,
+  ): Promise<AcademicYearEnrollmentSummaryPage> {
+    const scope = this.academicReadScope(context);
+    await this.academicYear(scope, academicYearId);
+    const where = { tenantId: scope.tenantId, academicYearId };
+    if (query.cursor) {
+      await this.requireCursor(
+        this.prisma.course.findFirst({
+          where: { ...where, paginationToken: query.cursor },
+          select: { id: true },
+        }),
+      );
+    }
+    const [records, totalCount] = await Promise.all([
+      this.prisma.course.findMany({
+        where,
+        orderBy: [{ label: 'asc' }, { id: 'asc' }],
+        ...(query.cursor
+          ? { cursor: { paginationToken: query.cursor }, skip: 1 }
+          : {}),
+        take: query.limit + 1,
+      }),
+      this.prisma.course.count({ where }),
+    ]);
+    const hasMore = records.length > query.limit;
+    const visible = hasMore ? records.slice(0, query.limit) : records;
+    const courseIds = visible.map((course) => course.id);
+    const activeInCourses = {
+      tenantId: scope.tenantId,
+      status: 'ACTIVE' as const,
+      courseId: { in: courseIds },
+    };
+    const [paymentGroups, pendingGroups, inconsistentGroups] =
+      courseIds.length === 0
+        ? [[], [], []]
+        : await Promise.all([
+            this.prisma.courseEnrollment.groupBy({
+              by: ['courseId', 'paymentConfirmation'],
+              where: { ...activeInCourses, student: { status: 'ACTIVE' } },
+              _count: { _all: true },
+            }),
+            this.prisma.courseEnrollment.groupBy({
+              by: ['courseId'],
+              where: {
+                ...activeInCourses,
+                student: {
+                  status: 'ACTIVE',
+                  provisionalIntakeKey: { not: null },
+                  nationalId: null,
+                },
+              },
+              _count: { _all: true },
+            }),
+            this.prisma.courseEnrollment.groupBy({
+              by: ['courseId'],
+              where: {
+                ...activeInCourses,
+                OR: [
+                  { student: { status: 'INACTIVE' } },
+                  { course: { status: 'ARCHIVED' } },
+                ],
+              },
+              _count: { _all: true },
+            }),
+          ]);
+    const paymentCount = (
+      courseId: string,
+      status: 'CONFIRMED' | 'PENDING_PAYMENT' | 'PAYMENT_REVIEW' | null,
+    ) =>
+      paymentGroups.find(
+        (group) =>
+          group.courseId === courseId && group.paymentConfirmation === status,
+      )?._count._all ?? 0;
+    const countOf = (
+      groups: ReadonlyArray<{ courseId: string; _count: { _all: number } }>,
+      courseId: string,
+    ) => groups.find((group) => group.courseId === courseId)?._count._all ?? 0;
+    return {
+      items: visible.map((course) => {
+        const confirmed = paymentCount(course.id, 'CONFIRMED');
+        const pendingPayment = paymentCount(course.id, 'PENDING_PAYMENT');
+        const paymentReview = paymentCount(course.id, 'PAYMENT_REVIEW');
+        const unsetPaymentConfirmation = paymentCount(course.id, null);
+        return {
+          courseId: course.id,
+          courseLabel: course.label,
+          courseStatus: course.status,
+          activeEnrollments:
+            confirmed + pendingPayment + paymentReview + unsetPaymentConfirmation,
+          confirmed,
+          pendingPayment,
+          paymentReview,
+          unsetPaymentConfirmation,
+          identificationPending: countOf(pendingGroups, course.id),
+          inconsistentEnrollments: countOf(inconsistentGroups, course.id),
+        };
+      }),
+      nextCursor: hasMore ? (visible.at(-1)?.paginationToken ?? null) : null,
+      totalCount,
     };
   }
 
@@ -519,7 +687,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: CourseListQuery,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     if (query.cursor) {
       await this.requireCursor(
         this.prisma.course.findFirst({
@@ -535,6 +703,13 @@ export class AcademicService {
           ? { academicYearId: query.academicYearId }
           : {}),
         ...(query.status ? { status: query.status } : {}),
+        ...(query.search
+          ? {
+              AND: this.requireSearchTokens(query.search).map((token) => ({
+                label: { contains: token, mode: 'insensitive' as const },
+              })),
+            }
+          : {}),
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       ...(query.cursor
@@ -549,7 +724,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     id: string,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     return mapCourse(await this.course(scope, id));
   }
 
@@ -631,10 +806,23 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: StudentListQuery,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     if (query.academicYearId) {
       await this.academicYear(scope, query.academicYearId);
     }
+    const course = query.courseId
+      ? await this.course(scope, query.courseId)
+      : null;
+    if (
+      course &&
+      query.academicYearId &&
+      course.academicYearId !== query.academicYearId
+    ) {
+      throw new BadRequestException(
+        'The course does not belong to the requested academic year.',
+      );
+    }
+    const yearId = query.academicYearId ?? course?.academicYearId;
     if (query.cursor) {
       await this.requireCursor(
         this.prisma.student.findFirst({
@@ -643,6 +831,23 @@ export class AcademicService {
         }),
       );
     }
+    // The enrollment the year columns and the course/payment filters refer to.
+    const enrollmentFilter: Prisma.CourseEnrollmentWhereInput = {
+      tenantId: scope.tenantId,
+      status: 'ACTIVE',
+      course: {
+        ...(yearId ? { academicYearId: yearId } : {}),
+        ...(query.courseId ? { id: query.courseId } : {}),
+      },
+      ...(query.paymentConfirmation
+        ? {
+            paymentConfirmation:
+              query.paymentConfirmation === 'UNSET'
+                ? null
+                : query.paymentConfirmation,
+          }
+        : {}),
+    };
     const where: Prisma.StudentWhereInput = {
       tenantId: scope.tenantId,
       ...(query.status ? { status: query.status } : {}),
@@ -650,33 +855,26 @@ export class AcademicService {
         ? {
             provisionalIntakeKey: { not: null },
             nationalId: null,
-            ...(query.academicYearId
-              ? {
-                  courseEnrollments: {
-                    some: {
-                      status: 'ACTIVE',
-                      course: { academicYearId: query.academicYearId },
-                    },
-                  },
-                }
-              : {}),
           }
         : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { firstName: { contains: query.search, mode: 'insensitive' } },
-              { lastName: { contains: query.search, mode: 'insensitive' } },
-              { email: { contains: query.search, mode: 'insensitive' } },
+      AND: [
+        ...(query.identificationPending && query.academicYearId
+          ? [
               {
-                externalReference: {
-                  contains: query.search,
-                  mode: 'insensitive',
+                courseEnrollments: {
+                  some: {
+                    status: 'ACTIVE' as const,
+                    course: { academicYearId: query.academicYearId },
+                  },
                 },
               },
-            ],
-          }
-        : {}),
+            ]
+          : []),
+        ...(query.courseId || query.paymentConfirmation
+          ? [{ courseEnrollments: { some: enrollmentFilter } }]
+          : []),
+        ...this.personSearchFilter(query.search),
+      ],
     };
     const [records, totalCount] = await Promise.all([
       this.prisma.student.findMany({
@@ -690,19 +888,15 @@ export class AcademicService {
       this.prisma.student.count({ where }),
     ]);
     const page = this.page(records, query.limit, mapStudent);
-    if (!query.academicYearId) return { ...page, totalCount };
+    if (!yearId) return { ...page, totalCount };
     const visible = records.slice(0, query.limit);
     const studentIds = visible.map((record) => record.id);
     const enrollments = await this.prisma.courseEnrollment.findMany({
-      where: {
-        tenantId: scope.tenantId,
-        studentId: { in: studentIds },
-        status: 'ACTIVE',
-        course: { academicYearId: query.academicYearId },
-      },
+      where: { ...enrollmentFilter, studentId: { in: studentIds } },
       select: {
         id: true,
         studentId: true,
+        paymentConfirmation: true,
         course: { select: { id: true, label: true } },
       },
       orderBy: [{ course: { label: 'asc' } }, { id: 'asc' }],
@@ -724,6 +918,9 @@ export class AcademicService {
                 enrollmentId: enrollment.id,
                 courseId: enrollment.course.id,
                 courseLabel: enrollment.course.label,
+                ...(enrollment.paymentConfirmation
+                  ? { paymentConfirmation: enrollment.paymentConfirmation }
+                  : {}),
               }
             : null,
         };
@@ -732,11 +929,95 @@ export class AcademicService {
     };
   }
 
+  /**
+   * ADR-0030 §5.1: every enrollment of one student, newest academic year
+   * first. The cursor is the enrollment id, as in the course roster.
+   */
+  async studentEnrollmentHistory(
+    context: AcademicRequestContext,
+    studentId: string,
+    query: StudentEnrollmentHistoryQuery,
+  ): Promise<StudentEnrollmentHistoryPage> {
+    const scope = this.academicReadScope(context);
+    await this.student(scope, studentId);
+    if (query.academicYearId) {
+      await this.academicYear(scope, query.academicYearId);
+    }
+    const where: Prisma.CourseEnrollmentWhereInput = {
+      tenantId: scope.tenantId,
+      studentId,
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.academicYearId
+        ? { course: { academicYearId: query.academicYearId } }
+        : {}),
+    };
+    if (query.cursor) {
+      await this.requireCursor(
+        this.prisma.courseEnrollment.findFirst({
+          where: { ...where, id: query.cursor },
+          select: { id: true },
+        }),
+      );
+    }
+    const [records, totalCount] = await Promise.all([
+      this.prisma.courseEnrollment.findMany({
+        where,
+        include: { course: { include: { academicYear: true } } },
+        orderBy: [
+          { course: { academicYear: { startDate: 'desc' } } },
+          { createdAt: 'desc' },
+          { id: 'asc' },
+        ],
+        ...(query.cursor
+          ? {
+              cursor: {
+                tenantId_id: { tenantId: scope.tenantId, id: query.cursor },
+              },
+              skip: 1,
+            }
+          : {}),
+        take: query.limit + 1,
+      }),
+      this.prisma.courseEnrollment.count({ where }),
+    ]);
+    const hasMore = records.length > query.limit;
+    const visible = hasMore ? records.slice(0, query.limit) : records;
+    return {
+      items: visible.map((record) => ({
+        id: record.id,
+        studentId: record.studentId,
+        academicYear: {
+          id: record.course.academicYear.id,
+          label: record.course.academicYear.label,
+          startDate: record.course.academicYear.startDate
+            .toISOString()
+            .slice(0, 10),
+          endDate: record.course.academicYear.endDate
+            .toISOString()
+            .slice(0, 10),
+          status: record.course.academicYear.status,
+        },
+        course: {
+          id: record.course.id,
+          label: record.course.label,
+          status: record.course.status,
+        },
+        source: record.source,
+        status: record.status,
+        paymentConfirmation: record.paymentConfirmation,
+        createdAt: record.createdAt.toISOString(),
+        updatedAt: record.updatedAt.toISOString(),
+      })),
+      nextCursor: hasMore ? (visible.at(-1)?.id ?? null) : null,
+      totalCount,
+    };
+  }
+
   async getStudent(
     context: AcademicRequestContext,
     id: string,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     return mapStudent(await this.student(scope, id));
   }
 
@@ -744,7 +1025,10 @@ export class AcademicService {
     context: AcademicRequestContext,
     id: string,
   ): Promise<object> {
-    const record = await this.student(this.adminScope(context), id);
+    const record = await this.student(this.academicReadScope(context), id);
+    // ADR-0030: revealing a RUN/IPE is audited, and the event carries ids only.
+    // Awaited before the response so a failed audit never reveals the value.
+    await this.recordAudit(context, 'STUDENT_NATIONAL_ID_REVEALED', 'Student', id);
     return {
       ...mapStudent(record),
       nationalIdType: record.nationalIdType,
@@ -866,7 +1150,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: PersonListQuery,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     if (query.cursor) {
       await this.requireCursor(
         this.prisma.teacher.findFirst({
@@ -878,21 +1162,7 @@ export class AcademicService {
     const where: Prisma.TeacherWhereInput = {
       tenantId: scope.tenantId,
       ...(query.status ? { status: query.status } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { firstName: { contains: query.search, mode: 'insensitive' } },
-              { lastName: { contains: query.search, mode: 'insensitive' } },
-              { email: { contains: query.search, mode: 'insensitive' } },
-              {
-                externalReference: {
-                  contains: query.search,
-                  mode: 'insensitive',
-                },
-              },
-            ],
-          }
-        : {}),
+      AND: this.personSearchFilter(query.search),
     };
     const [records, totalCount] = await Promise.all([
       this.prisma.teacher.findMany({
@@ -915,7 +1185,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     id: string,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     return mapTeacher(await this.teacher(scope, id));
   }
 
@@ -999,7 +1269,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: SubjectListQuery,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     if (query.cursor) {
       await this.requireCursor(
         this.prisma.subject.findFirst({
@@ -1049,7 +1319,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     id: string,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     return mapSubject(await this.subject(scope, id));
   }
 
@@ -1092,7 +1362,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: CourseSubjectListQuery,
   ): Promise<object> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     if (query.cursor) {
       await this.requireCursor(
         this.prisma.courseSubject.findFirst({
@@ -1503,7 +1773,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     input: StudentNationalIdLookup,
   ): Promise<StudentNationalIdLookupResult> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     const nationalId = this.requireNationalId(input);
     const record = await this.prisma.student.findUnique({
       where: {
@@ -1513,6 +1783,15 @@ export class AcademicService {
           nationalId,
         },
       },
+    });
+    // ADR-0030: the lookup has no side effect, but it is audited. The event
+    // carries the matched student id (or the request id) and never the RUN/IPE.
+    await this.audit.record({
+      action: 'STUDENT_NATIONAL_ID_LOOKED_UP',
+      context,
+      resourceId: record?.id ?? context.requestId,
+      resourceType: 'Student',
+      summary: { found: record !== null },
     });
     return {
       student: record
@@ -2151,15 +2430,29 @@ export class AcademicService {
   async courseRoster(
     context: AcademicRequestContext,
     courseId: string,
-    query: CursorQuery,
+    query: CourseRosterQuery,
   ): Promise<CourseRosterPage> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     await this.course(scope, courseId);
     const where: Prisma.CourseEnrollmentWhereInput = {
       tenantId: scope.tenantId,
       courseId,
       status: 'ACTIVE',
-      student: { status: 'ACTIVE' },
+      student: {
+        status: 'ACTIVE',
+        ...(query.identificationPending
+          ? { provisionalIntakeKey: { not: null }, nationalId: null }
+          : {}),
+        AND: this.personSearchFilter(query.search),
+      },
+      ...(query.paymentConfirmation
+        ? {
+            paymentConfirmation:
+              query.paymentConfirmation === 'UNSET'
+                ? null
+                : query.paymentConfirmation,
+          }
+        : {}),
     };
     if (query.cursor) {
       await this.requireCursor(
@@ -2212,7 +2505,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     query: CursorQuery,
   ): Promise<InconsistentCourseEnrollmentPage> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     const where: Prisma.CourseEnrollmentWhereInput = {
       tenantId: scope.tenantId,
       status: 'ACTIVE',
@@ -2300,7 +2593,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     courseId: string,
   ): Promise<CourseRosterSummary> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     await this.course(scope, courseId);
     const where = {
       tenantId: scope.tenantId,
@@ -2506,7 +2799,7 @@ export class AcademicService {
     context: AcademicRequestContext,
     courseSubjectId: string,
   ): Promise<object[]> {
-    const scope = this.adminScope(context);
+    const scope = this.academicReadScope(context);
     await this.courseSubject(scope, courseSubjectId);
     const records = await this.prisma.courseSubjectTeacher.findMany({
       where: { tenantId: scope.tenantId, courseSubjectId, status: 'ACTIVE' },
@@ -2522,9 +2815,144 @@ export class AcademicService {
   async effectiveCourseSubjectsForStudent(
     context: AcademicRequestContext,
     studentId: string,
+    query: StudentEffectiveCourseSubjectsQuery = {},
   ): Promise<object[]> {
-    const scope = this.adminScope(context);
-    return this.effectiveCourseSubjects(scope, studentId);
+    const scope = this.academicReadScope(context);
+    if (query.academicYearId) {
+      await this.academicYear(scope, query.academicYearId);
+    }
+    return this.effectiveCourseSubjects(scope, studentId, query.academicYearId);
+  }
+
+  /**
+   * ADR-0030 §5.2: course subjects a teacher is assigned to. The active
+   * student count of the whole page comes from one SQL aggregate.
+   */
+  async teacherCourseSubjects(
+    context: AcademicRequestContext,
+    teacherId: string,
+    query: TeacherCourseSubjectsQuery,
+  ): Promise<TeacherCourseSubjectsPage> {
+    const scope = this.academicReadScope(context);
+    await this.teacher(scope, teacherId);
+    if (query.academicYearId) {
+      await this.academicYear(scope, query.academicYearId);
+    }
+    const where: Prisma.CourseSubjectTeacherWhereInput = {
+      tenantId: scope.tenantId,
+      teacherId,
+      status: query.assignmentStatus,
+      courseSubject: {
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.academicYearId
+          ? { course: { academicYearId: query.academicYearId } }
+          : {}),
+      },
+    };
+    if (query.cursor) {
+      await this.requireCursor(
+        this.prisma.courseSubjectTeacher.findFirst({
+          where: { ...where, id: query.cursor },
+          select: { id: true },
+        }),
+      );
+    }
+    const [records, totalCount] = await Promise.all([
+      this.prisma.courseSubjectTeacher.findMany({
+        where,
+        include: {
+          courseSubject: {
+            include: { course: { include: { academicYear: true } }, subject: true },
+          },
+        },
+        orderBy: [
+          { courseSubject: { course: { label: 'asc' } } },
+          { courseSubject: { subject: { name: 'asc' } } },
+          { id: 'asc' },
+        ],
+        ...(query.cursor
+          ? {
+              cursor: {
+                tenantId_id: { tenantId: scope.tenantId, id: query.cursor },
+              },
+              skip: 1,
+            }
+          : {}),
+        take: query.limit + 1,
+      }),
+      this.prisma.courseSubjectTeacher.count({ where }),
+    ]);
+    const hasMore = records.length > query.limit;
+    const visible = hasMore ? records.slice(0, query.limit) : records;
+    const counts = await this.activeStudentCounts(
+      scope,
+      visible.map((record) => record.courseSubjectId),
+    );
+    return {
+      items: visible.map((record) => ({
+        assignmentId: record.id,
+        assignmentStatus: record.status,
+        courseSubjectId: record.courseSubjectId,
+        courseSubjectStatus: record.courseSubject.status,
+        academicYear: {
+          id: record.courseSubject.course.academicYear.id,
+          label: record.courseSubject.course.academicYear.label,
+          status: record.courseSubject.course.academicYear.status,
+        },
+        course: {
+          id: record.courseSubject.course.id,
+          label: record.courseSubject.course.label,
+          status: record.courseSubject.course.status,
+        },
+        subject: {
+          id: record.courseSubject.subject.id,
+          name: record.courseSubject.subject.name,
+        },
+        activeStudentCount: counts.get(record.courseSubjectId) ?? 0,
+      })),
+      nextCursor: hasMore ? (visible.at(-1)?.id ?? null) : null,
+      totalCount,
+    };
+  }
+
+  /**
+   * Distinct active students with access to each course subject: the active
+   * enrollments of its course when it is the course default, plus the direct
+   * subject enrollments, exactly the roster a teacher sees.
+   */
+  private async activeStudentCounts(
+    scope: TenantQueryScope,
+    courseSubjectIds: readonly string[],
+  ): Promise<Map<string, number>> {
+    if (courseSubjectIds.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<
+      Array<{ courseSubjectId: string; total: number }>
+    >(Prisma.sql`
+      SELECT cs.id AS "courseSubjectId", count(DISTINCT access.student_id)::int AS total
+      FROM course_subjects cs
+      LEFT JOIN LATERAL (
+        SELECT ce.student_id
+        FROM course_enrollments ce
+        JOIN students st ON st.tenant_id = ce.tenant_id AND st.id = ce.student_id
+        WHERE cs.default_for_course
+          AND ce.tenant_id = cs.tenant_id
+          AND ce.course_id = cs.course_id
+          AND ce.status = 'ACTIVE'
+          AND st.status = 'ACTIVE'
+        UNION
+        SELECT sse.student_id
+        FROM student_subject_enrollments sse
+        JOIN students st ON st.tenant_id = sse.tenant_id AND st.id = sse.student_id
+        WHERE sse.tenant_id = cs.tenant_id
+          AND sse.course_subject_id = cs.id
+          AND sse.status = 'ACTIVE'
+          AND st.status = 'ACTIVE'
+      ) access ON true
+      WHERE cs.tenant_id = ${scope.tenantId}
+        AND cs.id IN (${Prisma.join(courseSubjectIds)})
+      GROUP BY cs.id
+    `);
+    return new Map(rows.map((row) => [row.courseSubjectId, row.total]));
   }
 
   async myEffectiveCourseSubjects(
@@ -2658,6 +3086,7 @@ export class AcademicService {
   private async effectiveCourseSubjects(
     scope: TenantQueryScope,
     studentId: string,
+    academicYearId?: string,
   ): Promise<object[]> {
     const student = await this.student(scope, studentId);
     if (student.status !== 'ACTIVE') return [];
@@ -2665,7 +3094,10 @@ export class AcademicService {
       where: {
         tenantId: scope.tenantId,
         status: 'ACTIVE',
-        course: withoutPendingEnrollmentPayment(studentId),
+        course: {
+          ...withoutPendingEnrollmentPayment(studentId),
+          ...(academicYearId ? { academicYearId } : {}),
+        },
         OR: [
           {
             defaultForCourse: true,
@@ -2697,6 +3129,20 @@ export class AcademicService {
     return TenantQueryScope.fromTrustedContext(context.tenant);
   }
 
+  /**
+   * ADR-0030: read-only scope shared by the tenant administrator and the
+   * DIRECTIVO role. Only the approved read handlers use it; every mutation
+   * keeps `adminScope()`.
+   */
+  private academicReadScope(context: AcademicRequestContext): TenantQueryScope {
+    this.authorization.requireCapability(
+      context.principal,
+      context.tenant,
+      TenantCapability.ReadAcademicStructure,
+    );
+    return TenantQueryScope.fromTrustedContext(context.tenant);
+  }
+
   private readScope(context: AcademicRequestContext): TenantQueryScope {
     this.authorization.requireCapability(
       context.principal,
@@ -2704,6 +3150,39 @@ export class AcademicService {
       TenantCapability.AccessTenant,
     );
     return TenantQueryScope.fromTrustedContext(context.tenant);
+  }
+
+  /**
+   * ADR-0030: the search text is split on whitespace and every word must match
+   * (AND) at least one of the person's text fields (OR). The RUN/IPE is never
+   * searched here: an exact identifier goes through the POST lookup.
+   */
+  private personSearchFilter(
+    search: string | undefined,
+  ): Array<{ OR: Array<Record<string, { contains: string; mode: 'insensitive' }>> }> {
+    if (!search) return [];
+    return this.requireSearchTokens(search).map((token) => {
+      const match = { contains: token, mode: 'insensitive' as const };
+      return {
+        OR: [
+          { firstName: match },
+          { lastName: match },
+          { email: match },
+          { externalReference: match },
+        ],
+      };
+    });
+  }
+
+  /** Re-checks the contract limit for callers that bypass the query schema. */
+  private requireSearchTokens(search: string): string[] {
+    const tokens = searchTokens(search);
+    if (tokens.length > maxSearchTokens) {
+      throw new BadRequestException(
+        `The search accepts at most ${maxSearchTokens} words.`,
+      );
+    }
+    return tokens;
   }
 
   private async ensureTenant(scope: TenantQueryScope): Promise<void> {
