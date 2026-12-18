@@ -7,6 +7,7 @@ type FetchLike = typeof fetch;
 const identityRoleSchema = z.enum([
   'SYSTEM_ADMIN',
   'TENANT_ADMIN',
+  'DIRECTIVO',
   'TEACHER',
   'STUDENT',
 ]);

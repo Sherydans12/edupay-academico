@@ -52,10 +52,25 @@ export interface IdentitySessionContextValue {
   provisionMembership(input: {
     institutionalUsername: string;
     email?: string;
-    role: 'STUDENT' | 'TEACHER';
+    role: 'STUDENT' | 'TEACHER' | 'DIRECTIVO';
   }): Promise<ProvisionedMembership>;
   inviteMembership(membershipId: string): Promise<InvitationState>;
   createActivationChallenge(membershipId: string): Promise<ActivationChallenge>;
+}
+
+/** Informative landing page of the DIRECTIVO role (ADR-0030 §6.A). */
+export const executivePanelNoticePath = '/panel-direccion';
+
+/** Areas a DIRECTIVO-only account must never see: it is sent to the notice. */
+const areasClosedToDirectivo = [
+  '/administracion',
+  '/docente',
+  '/die',
+  '/estudiante',
+] as const;
+
+function isWithinPath(pathname: string, base: string): boolean {
+  return pathname === base || pathname.startsWith(`${base}/`);
 }
 
 const publicRoutes = new Set([
@@ -79,6 +94,9 @@ function roleWorkspace(
     return { workspace: 'staff', roleLabel: 'Personal especialista' };
   if (roles.includes('STUDENT'))
     return { workspace: 'student', roleLabel: 'Estudiante' };
+  // Only when the account has no academic role at all.
+  if (roles.includes('DIRECTIVO'))
+    return { workspace: 'directivo', roleLabel: 'Dirección' };
   return null;
 }
 
@@ -87,6 +105,7 @@ export function destinationForRoles(roles: readonly string[]): string {
   if (roles.includes('TEACHER')) return '/docente';
   if (roles.includes('STAFF')) return '/die';
   if (roles.includes('STUDENT')) return '/estudiante';
+  if (roles.includes('DIRECTIVO')) return executivePanelNoticePath;
   return '/login';
 }
 
@@ -104,6 +123,7 @@ function supportedRoles(roles: readonly string[]): IdentityRole[] {
       'SYSTEM_ADMIN',
       'TENANT_ADMIN',
       'STAFF',
+      'DIRECTIVO',
       'TEACHER',
       'STUDENT',
       'GUARDIAN',
@@ -273,7 +293,14 @@ export function IdentitySessionProvider({
       ? 'TEACHER'
       : pathname.startsWith('/estudiante')
         ? 'STUDENT'
-        : null;
+        : isWithinPath(pathname, executivePanelNoticePath)
+          ? 'DIRECTIVO'
+          : null;
+  // A DIRECTIVO-only account has no workspace here: every academic area,
+  // including DIE (which has no required role of its own), leads to the notice.
+  const directivoOutsideNotice =
+    session?.workspace === 'directivo' &&
+    areasClosedToDirectivo.some((base) => isWithinPath(pathname, base));
 
   useEffect(() => {
     const isPublic = publicRoutes.has(pathname);
@@ -293,9 +320,11 @@ export function IdentitySessionProvider({
     if (status === 'authenticated' && session) {
       if (requiredRole && !session.roles.includes(requiredRole)) {
         router.replace(destinationForRoles(session.roles));
+      } else if (directivoOutsideNotice) {
+        router.replace(executivePanelNoticePath);
       }
     }
-  }, [pathname, requiredRole, router, session, status]);
+  }, [directivoOutsideNotice, pathname, requiredRole, router, session, status]);
 
   const login = useCallback(
     async (input: {
@@ -464,8 +493,8 @@ export function IdentitySessionProvider({
   } else if (
     !isPublic &&
     status === 'authenticated' &&
-    requiredRole &&
-    !session?.roles.includes(requiredRole)
+    ((requiredRole && !session?.roles.includes(requiredRole)) ||
+      directivoOutsideNotice)
   ) {
     content = (
       <main

@@ -14,6 +14,7 @@ import {
   type IdentityBrowserClient,
 } from '@/identity/identity-client';
 import {
+  destinationForRoles,
   IdentitySessionProvider,
   useIdentitySession,
 } from './session-provider';
@@ -361,6 +362,104 @@ describe('IdentitySessionProvider', () => {
       expect(navigation.replace).toHaveBeenCalledWith('/die'),
     );
     expect(await screen.findByText('membership-staff')).toBeTruthy();
+  });
+
+  describe('DIRECTIVO', () => {
+    const directivoMembership = {
+      ...membership,
+      membershipId: 'membership-directivo',
+      roles: ['DIRECTIVO'],
+    };
+    const directivoClient = (roles: string[] = ['DIRECTIVO']) => {
+      const active = { ...directivoMembership, roles };
+      return fakeClient({
+        refresh: vi.fn(async () => ({ ...token, activeMembership: active })),
+        me: vi.fn(async () => ({
+          ...profile,
+          session: { ...profile.session, activeMembership: active },
+        })),
+        memberships: vi.fn(async () => [active]),
+      });
+    };
+
+    it.each([
+      '/administracion',
+      '/administracion/personas',
+      '/docente',
+      '/die',
+      '/estudiante',
+    ])(
+      'sends a DIRECTIVO-only session from %s to the executive notice without showing content',
+      async (pathname) => {
+        navigation.pathname = pathname;
+        render(
+          <IdentitySessionProvider client={directivoClient()}>
+            <h1>Private academic content</h1>
+          </IdentitySessionProvider>,
+        );
+        await waitFor(() =>
+          expect(navigation.replace).toHaveBeenCalledWith('/panel-direccion'),
+        );
+        expect(screen.queryByText('Private academic content')).toBeNull();
+      },
+    );
+
+    it('restores a DIRECTIVO from the root into the executive notice', async () => {
+      navigation.pathname = '/';
+      render(
+        <IdentitySessionProvider client={directivoClient()}>
+          <Probe />
+        </IdentitySessionProvider>,
+      );
+      await waitFor(() =>
+        expect(navigation.replace).toHaveBeenCalledWith('/panel-direccion'),
+      );
+    });
+
+    it('keeps a DIRECTIVO on the notice and does not redirect it again', async () => {
+      navigation.pathname = '/panel-direccion';
+      render(
+        <IdentitySessionProvider client={directivoClient()}>
+          <h1>Executive notice</h1>
+        </IdentitySessionProvider>,
+      );
+      expect(await screen.findByText('Executive notice')).toBeTruthy();
+      expect(navigation.replace).not.toHaveBeenCalled();
+    });
+
+    it('does not give the notice to a student and sends them to their workspace', async () => {
+      navigation.pathname = '/panel-direccion';
+      render(
+        <IdentitySessionProvider client={fakeClient()}>
+          <h1>Executive notice</h1>
+        </IdentitySessionProvider>,
+      );
+      await waitFor(() =>
+        expect(navigation.replace).toHaveBeenCalledWith('/estudiante'),
+      );
+      expect(screen.queryByText('Executive notice')).toBeNull();
+    });
+
+    it('keeps the teacher workspace when the account also holds TEACHER', async () => {
+      navigation.pathname = '/docente';
+      render(
+        <IdentitySessionProvider
+          client={directivoClient(['DIRECTIVO', 'TEACHER'])}
+        >
+          <h1>Teacher view</h1>
+        </IdentitySessionProvider>,
+      );
+      expect(await screen.findByText('Teacher view')).toBeTruthy();
+      expect(navigation.replace).not.toHaveBeenCalledWith('/panel-direccion');
+    });
+
+    it('chooses the destination of a login by role', () => {
+      expect(destinationForRoles(['DIRECTIVO'])).toBe('/panel-direccion');
+      expect(destinationForRoles(['DIRECTIVO', 'TEACHER'])).toBe('/docente');
+      expect(destinationForRoles(['DIRECTIVO', 'TENANT_ADMIN'])).toBe(
+        '/administracion',
+      );
+    });
   });
 
   it('does not reveal teacher content to a restored student session', async () => {

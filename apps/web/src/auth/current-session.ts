@@ -2,9 +2,17 @@ import { useContext, useEffect, useState } from 'react';
 
 import { IdentitySessionContext } from './session-context';
 
-export type WorkspaceKind = 'student' | 'teacher' | 'staff' | 'tenant-admin';
+/** `directivo` is only an informative workspace: the real one is the executive panel. */
+export type WorkspaceKind =
+  'student' | 'teacher' | 'staff' | 'tenant-admin' | 'directivo';
 export type IdentityRole =
-  'SYSTEM_ADMIN' | 'TENANT_ADMIN' | 'STAFF' | 'TEACHER' | 'STUDENT' | 'GUARDIAN';
+  | 'SYSTEM_ADMIN'
+  | 'TENANT_ADMIN'
+  | 'STAFF'
+  | 'DIRECTIVO'
+  | 'TEACHER'
+  | 'STUDENT'
+  | 'GUARDIAN';
 
 /**
  * Read-only view of server-validated Identity and Académico context.

@@ -31,6 +31,8 @@ interface NavigationItem {
 
 const workspaceNavigation: Record<WorkspaceKind, NavigationItem[]> = {
   staff: [],
+  // The DIRECTIVO notice page does not use the shell; kept for exhaustiveness.
+  directivo: [],
   student: [
     { href: '/estudiante', icon: 'home', label: 'Inicio', mobile: true },
     {
@@ -97,6 +99,7 @@ const workspaceNavigation: Record<WorkspaceKind, NavigationItem[]> = {
 
 const accountNavigation: Record<WorkspaceKind, NavigationItem[]> = {
   staff: [],
+  directivo: [],
   student: [
     { href: '/estudiante/perfil', icon: 'users', label: 'Mi perfil' },
     {
@@ -231,6 +234,7 @@ export function AppShell({
     teacher: 'Docencia',
     'tenant-admin': 'Gestión académica',
     staff: 'Espacio DIE',
+    directivo: 'Dirección',
   }[session.workspace];
 
   useEffect(() => {
