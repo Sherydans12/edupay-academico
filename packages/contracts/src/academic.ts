@@ -124,6 +124,25 @@ export const academicYearOverviewSchema = z
       .strict(),
     activeEnrollments: countSchema,
     sourceManagedActiveEnrollments: countSchema,
+    /**
+     * ADR-0030 (Panel de Dirección). Active enrollments of active students of
+     * the year, by payment confirmation. The four buckets add up to
+     * `activeEnrollments`; `unset` has no confirmation recorded.
+     */
+    paymentConfirmation: z
+      .object({
+        confirmed: countSchema,
+        pendingPayment: countSchema,
+        paymentReview: countSchema,
+        unset: countSchema,
+      })
+      .strict(),
+    /** Tenant-wide count of teachers whose status is ACTIVE. */
+    activeTeachers: countSchema,
+    /** Active students enrolled in the year whose RUN/IPE is still pending. */
+    identificationPendingStudents: countSchema,
+    /** Active enrollments of the year with an inactive student or archived course. */
+    inconsistentEnrollments: countSchema,
   })
   .strict();
 
@@ -225,19 +244,62 @@ export const updateTeacherSchema = z
     message: 'At least one field is required',
   });
 
+/** ADR-0030: a free-text search is split on whitespace into AND-ed tokens. */
+export const maxSearchTokens = 6;
+
+/** Splits a search text into whitespace-separated tokens (no empty tokens). */
+export function searchTokens(search: string): string[] {
+  return search.split(/\s+/).filter((token) => token.length > 0);
+}
+
+export const searchTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .refine((value) => searchTokens(value).length <= maxSearchTokens, {
+    message: `search accepts at most ${maxSearchTokens} words`,
+  });
+
 export const personListQuerySchema = cursorQuerySchema.extend({
-  search: z.string().trim().min(1).max(160).optional(),
+  search: searchTextSchema.optional(),
   status: personStatusSchema.optional(),
 });
+
+/** Payment confirmation filter; `UNSET` selects enrollments with none recorded. */
+export const paymentConfirmationFilterSchema = z.enum([
+  'PENDING_PAYMENT',
+  'CONFIRMED',
+  'PAYMENT_REVIEW',
+  'UNSET',
+]);
 
 /**
  * Student list filters. With `academicYearId`, each item also carries the
  * student's active enrollment in that year (`yearEnrollment`, or null).
  */
-export const studentListQuerySchema = personListQuerySchema.extend({
-  academicYearId: opaqueIdSchema.optional(),
-  identificationPending: z.literal('true').optional(),
-});
+export const studentListQuerySchema = personListQuerySchema
+  .extend({
+    academicYearId: opaqueIdSchema.optional(),
+    identificationPending: z.literal('true').optional(),
+    /** ADR-0030: only students with an active enrollment in this course. */
+    courseId: opaqueIdSchema.optional(),
+    /**
+     * ADR-0030: only students whose active enrollment has this payment
+     * confirmation. It needs the year (or the course, which implies it).
+     */
+    paymentConfirmation: paymentConfirmationFilterSchema.optional(),
+  })
+  .refine(
+    (value) =>
+      value.paymentConfirmation === undefined ||
+      value.academicYearId !== undefined ||
+      value.courseId !== undefined,
+    {
+      message: 'paymentConfirmation requires academicYearId or courseId',
+      path: ['paymentConfirmation'],
+    },
+  );
 
 export const verifiedIdentityLinkSchema = z
   .object({
@@ -304,6 +366,8 @@ export const updateCourseSubjectSchema = z
 export const courseListQuerySchema = cursorQuerySchema.extend({
   academicYearId: opaqueIdSchema.optional(),
   status: courseStatusSchema.optional(),
+  /** ADR-0030: tokenized, case-insensitive match on the course label. */
+  search: searchTextSchema.optional(),
 });
 export const subjectListQuerySchema = cursorQuerySchema.extend({
   status: subjectStatusSchema.optional(),
@@ -505,6 +569,16 @@ export const courseRosterItemSchema = z
     student: studentSchema,
   })
   .strict();
+/** ADR-0030: roster filters. `identificationPending` keeps provisional students. */
+export const courseRosterQuerySchema = z
+  .object({
+    cursor: opaqueIdSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    search: searchTextSchema.optional(),
+    paymentConfirmation: paymentConfirmationFilterSchema.optional(),
+    identificationPending: z.literal('true').optional(),
+  })
+  .strict();
 export const courseRosterPageSchema = z
   .object({
     items: z.array(courseRosterItemSchema),
@@ -577,6 +651,127 @@ export const courseSubjectRosterItemSchema = z
   })
   .strict();
 
+/** ADR-0030 §5.1: enrollment history of one student, newest year first. */
+export const studentEnrollmentHistoryQuerySchema = z
+  .object({
+    cursor: opaqueIdSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    academicYearId: opaqueIdSchema.optional(),
+    status: relationshipStatusSchema.optional(),
+  })
+  .strict();
+export const studentEnrollmentHistoryItemSchema = z
+  .object({
+    id: opaqueIdSchema,
+    studentId: opaqueIdSchema,
+    academicYear: z
+      .object({
+        id: opaqueIdSchema,
+        label: labelSchema,
+        startDate: dateSchema,
+        endDate: dateSchema,
+        status: academicYearStatusSchema,
+      })
+      .strict(),
+    course: z
+      .object({
+        id: opaqueIdSchema,
+        label: labelSchema,
+        status: courseStatusSchema,
+      })
+      .strict(),
+    source: z.string().min(1).max(80),
+    status: relationshipStatusSchema,
+    paymentConfirmation: enrollmentPaymentConfirmationSchema.nullable(),
+    createdAt: timestampSchema,
+    updatedAt: timestampSchema,
+  })
+  .strict();
+export const studentEnrollmentHistoryPageSchema = z
+  .object({
+    items: z.array(studentEnrollmentHistoryItemSchema),
+    nextCursor: opaqueIdSchema.nullable(),
+    totalCount: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
+/** ADR-0030 §5.1: narrows the effective subjects of a student to one year. */
+export const studentEffectiveCourseSubjectsQuerySchema = z
+  .object({ academicYearId: opaqueIdSchema.optional() })
+  .strict();
+
+/** ADR-0030 §5.2: course subjects taught by one teacher. */
+export const teacherCourseSubjectsQuerySchema = z
+  .object({
+    cursor: opaqueIdSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    academicYearId: opaqueIdSchema.optional(),
+    status: courseSubjectStatusSchema.optional(),
+    assignmentStatus: relationshipStatusSchema.default('ACTIVE'),
+  })
+  .strict();
+export const teacherCourseSubjectItemSchema = z
+  .object({
+    assignmentId: opaqueIdSchema,
+    assignmentStatus: relationshipStatusSchema,
+    courseSubjectId: opaqueIdSchema,
+    courseSubjectStatus: courseSubjectStatusSchema,
+    academicYear: z
+      .object({
+        id: opaqueIdSchema,
+        label: labelSchema,
+        status: academicYearStatusSchema,
+      })
+      .strict(),
+    course: z
+      .object({
+        id: opaqueIdSchema,
+        label: labelSchema,
+        status: courseStatusSchema,
+      })
+      .strict(),
+    subject: z.object({ id: opaqueIdSchema, name: labelSchema }).strict(),
+    /** Distinct active students with access to the course subject. */
+    activeStudentCount: countSchema,
+  })
+  .strict();
+export const teacherCourseSubjectsPageSchema = z
+  .object({
+    items: z.array(teacherCourseSubjectItemSchema),
+    nextCursor: opaqueIdSchema.nullable(),
+    totalCount: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
+/** ADR-0030 §5.3: enrollment progress by course of one academic year. */
+export const academicYearEnrollmentSummaryQuerySchema = z
+  .object({
+    cursor: opaqueIdSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+export const academicYearEnrollmentSummaryItemSchema = z
+  .object({
+    courseId: opaqueIdSchema,
+    courseLabel: labelSchema,
+    courseStatus: courseStatusSchema,
+    activeEnrollments: countSchema,
+    confirmed: countSchema,
+    pendingPayment: countSchema,
+    paymentReview: countSchema,
+    unsetPaymentConfirmation: countSchema,
+    identificationPending: countSchema,
+    inconsistentEnrollments: countSchema,
+  })
+  .strict();
+export const academicYearEnrollmentSummaryPageSchema = z
+  .object({
+    items: z.array(academicYearEnrollmentSummaryItemSchema),
+    nextCursor: opaqueIdSchema.nullable(),
+    totalCount: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
 export const academicYearPageSchema = z.object({
   items: z.array(academicYearSchema),
   nextCursor: opaqueIdSchema.nullable(),
@@ -592,6 +787,9 @@ export const studentYearEnrollmentSchema = z
     enrollmentId: opaqueIdSchema,
     courseId: opaqueIdSchema,
     courseLabel: labelSchema,
+    paymentConfirmation: enrollmentPaymentConfirmationSchema
+      .nullable()
+      .optional(),
   })
   .strict();
 /** Present only when the list was requested for an academic year. */
@@ -620,6 +818,40 @@ export const courseSubjectPageSchema = z.object({
 });
 
 export type CursorQuery = z.infer<typeof cursorQuerySchema>;
+export type PaymentConfirmationFilter = z.infer<
+  typeof paymentConfirmationFilterSchema
+>;
+export type CourseRosterQuery = z.infer<typeof courseRosterQuerySchema>;
+export type StudentEnrollmentHistoryQuery = z.infer<
+  typeof studentEnrollmentHistoryQuerySchema
+>;
+export type StudentEnrollmentHistoryItem = z.infer<
+  typeof studentEnrollmentHistoryItemSchema
+>;
+export type StudentEnrollmentHistoryPage = z.infer<
+  typeof studentEnrollmentHistoryPageSchema
+>;
+export type StudentEffectiveCourseSubjectsQuery = z.infer<
+  typeof studentEffectiveCourseSubjectsQuerySchema
+>;
+export type TeacherCourseSubjectsQuery = z.infer<
+  typeof teacherCourseSubjectsQuerySchema
+>;
+export type TeacherCourseSubjectItem = z.infer<
+  typeof teacherCourseSubjectItemSchema
+>;
+export type TeacherCourseSubjectsPage = z.infer<
+  typeof teacherCourseSubjectsPageSchema
+>;
+export type AcademicYearEnrollmentSummaryQuery = z.infer<
+  typeof academicYearEnrollmentSummaryQuerySchema
+>;
+export type AcademicYearEnrollmentSummaryItem = z.infer<
+  typeof academicYearEnrollmentSummaryItemSchema
+>;
+export type AcademicYearEnrollmentSummaryPage = z.infer<
+  typeof academicYearEnrollmentSummaryPageSchema
+>;
 export type AcademicPreparationStatus = z.infer<
   typeof academicPreparationStatusSchema
 >;
