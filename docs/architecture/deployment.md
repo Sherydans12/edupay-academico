@@ -32,6 +32,7 @@ The Académico web deployment configures two independent public boundaries:
 
 - `NEXT_PUBLIC_API_BASE_URL` points to the versioned Académico API base, ending in `/api/v1`.
 - `NEXT_PUBLIC_IDENTITY_BASE_URL` is the EduPay Identity origin, without an API path. Browser login, refresh, logout, activation, recovery, and membership requests are resolved against this origin.
+- `NEXT_PUBLIC_EXECUTIVE_PANEL_URL` is optional (ADR-0030). It is the link a `DIRECTIVO` account sees on `/panel-direccion`, the informative page that replaces every academic area for that role. It is a build argument like the other public values, accepts only `http(s)` URLs (HTTPS in production) and, when empty, the page says the link is not configured. It is routing information, never authorization.
 
 The exact user-facing Académico frontend origin must also be present in Identity's
 `IDENTITY_TRUSTED_WEB_ORIGINS`. Identity reflects credentialed CORS only for exact

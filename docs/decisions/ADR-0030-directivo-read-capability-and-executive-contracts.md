@@ -2,7 +2,7 @@
 
 - **Estado:** Aceptado (2026-12-17)
 - **Decisiones relacionadas:** [ADR-0009](ADR-0009-identity-contract-reconciliation.md), [ADR-0021](ADR-0021-ecosystem-domain-ownership-transition.md), [ADR-0023](ADR-0023-die-sensitive-record-boundary.md), [ADR-0024](ADR-0024-academic-admission-and-student-identifier-proposal.md), [ADR-0025](ADR-0025-data-authority-and-annual-cycle.md), [ADR-0028](ADR-0028-enrollment-payment-confirmation.md), [ADR-0029](ADR-0029-provisional-student-intake.md), `EduPayIdentity` ADR-0013, `BL-002` ADR-0031
-- **Alcance de este corte:** Solo documentación (ADR y especificación de contratos). Pendiente de implementación en el siguiente corte; no modifica código TypeScript, `packages/contracts`, migraciones ni configuración de despliegue.
+- **Alcance de este corte:** Solo documentación (ADR y especificación de contratos). El corte de implementación quedó en la rama `codex/panel-direccion-academico` (ver «Nota de implementación» al final); no incluye migraciones ni despliegue.
 
 ## Contexto
 
@@ -302,3 +302,12 @@ Todas las decisiones de alcance de `ADR-0030` quedaron cerradas y aceptadas el *
 - Búsqueda tokenizada rechaza con `400` más de 6 tokens; el BFF normaliza y recorta antes de llamar.
 - Alta de cuentas `DIRECTIVO` incluida en la UI de Académico solo para `TENANT_ADMIN` (`account-provisioning.tsx`, `session-provider.tsx`, `identity-client.ts`).
 - Origen del panel: `https://direccion.edupay.baselogic.cl` (DNS y Coolify en un corte de publicación posterior, con autorización aparte).
+
+## Nota de implementación (corte 4, 2026-12-18)
+
+Implementado en la rama `codex/panel-direccion-academico`, sin cambios de esquema Prisma ni migraciones.
+
+- **API:** `DIRECTIVO` en `identityRoles` y en `AccessTenant`; `ReadAcademicStructure` (`academic-structure:read`) para `TENANT_ADMIN` y `DIRECTIVO`; `academicReadScope()` solo en los `GET` abiertos y en `POST /student-admissions/lookup` (búsqueda exacta por RUN/IPE, ahora auditada como `STUDENT_NATIONAL_ID_LOOKED_UP`). Las mutaciones conservan `AdministerAcademicStructure` y `adminScope()`. `GET /students/:id/details` exige `@RequireCurrentIdentityStatus()` y registra `STUDENT_NATIONAL_ID_REVEALED` sin RUN/IPE. Endpoints nuevos: `GET /academic-years/:id/enrollment-summary`, `GET /students/:id/enrollments`, `GET /teachers/:id/course-subjects`; extendidos: overview del año, listado de alumnos (`courseId`, `paymentConfirmation`), roster por curso y búsqueda tokenizada (máximo 6 términos, `400` si hay más).
+- **Pruebas:** `test/directivo-capability-metadata.e2e-spec.ts` recorre la metadata de todos los controladores y falla si un handler distinto de `GET` acepta `ReadAcademicStructure` (única excepción explícita: el `POST` de búsqueda exacta) o si cambia la lista de rutas abiertas; `test/directivo-read.e2e-spec.ts` ejercita cada ruta contra PostgreSQL con datos sintéticos.
+- **Web:** `DIRECTIVO` en el cliente de sesión y en `identityRoleSchema`; una cuenta solo `DIRECTIVO` aterriza en `/panel-direccion` (aviso informativo con enlace opcional `NEXT_PUBLIC_EXECUTIVE_PANEL_URL`) y se redirige desde `/administracion`, `/docente`, `/die` y `/estudiante`; la opción «Crear acceso de Dirección» (componente `directivo-account-provisioning.tsx`) solo aparece a `TENANT_ADMIN`, no pide ficha de alumno ni de profesor.
+- **Sin cambios:** `scripts/verify-die-migration-runners.ps1` fija las cuatro migraciones de Identity del release DIE y no se modifica; la migración `DIRECTIVO` de Identity pertenece a su propio corte y debe validarse con su propio ensayo en clon.
