@@ -61,8 +61,10 @@ redeploys sigan la imagen más reciente publicada desde `main`.
 
 - Dockerfile: `deploy/Dockerfile.web`.
 - Plataforma: `linux/amd64`.
-- Las únicas build args son las bases públicas versionadas de Académico API e
-  Identity. No se pasan secretos al build.
+- Las únicas build args son las URLs públicas de Académico API (base versionada
+  `/api/v1`), Identity y el enlace opcional al Panel de Dirección
+  (`NEXT_PUBLIC_EXECUTIVE_PANEL_URL`, HTTPS en producción; ADR-0030). No se
+  pasan secretos al build.
 - El workflow verifica los labels de procedencia, ejecuta el contenedor y prueba
   `/api/health` y `/login`; también comprueba que el login de producción no
   incluya las cuentas de prueba de desarrollo.

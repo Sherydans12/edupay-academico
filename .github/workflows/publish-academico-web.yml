@@ -37,6 +37,7 @@ jobs:
       SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
       NEXT_PUBLIC_API_BASE_URL: https://academico-api.edupay.baselogic.cl/api/v1
       NEXT_PUBLIC_IDENTITY_BASE_URL: https://identity.edupay.baselogic.cl
+      NEXT_PUBLIC_EXECUTIVE_PANEL_URL: https://direccion.edupay.baselogic.cl
     steps:
       - name: Check out the exact main revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -73,6 +74,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_API_BASE_URL=${{ env.NEXT_PUBLIC_API_BASE_URL }}
             NEXT_PUBLIC_IDENTITY_BASE_URL=${{ env.NEXT_PUBLIC_IDENTITY_BASE_URL }}
+            NEXT_PUBLIC_EXECUTIVE_PANEL_URL=${{ env.NEXT_PUBLIC_EXECUTIVE_PANEL_URL }}
           tags: |
             ${{ env.IMAGE }}:${{ env.SOURCE_SHA }}
             ${{ env.IMAGE }}:main
