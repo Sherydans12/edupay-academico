@@ -18672,3 +18672,52 @@ button.teacher-activity-kpi-card {
     grid-template-columns: 1fr;
   }
 }
+
+.executive-notice {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+}
+.executive-notice .ui-alert {
+  width: 100%;
+}
+.executive-notice .button-link,
+.executive-notice .ui-button {
+  max-width: 100%;
+}
+@media (max-width: 680px) {
+  .executive-notice .button-link,
+  .executive-notice .ui-button {
+    width: 100%;
+  }
+}
+
+.directivo-access {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-primary);
+  padding: 0.9rem 1.1rem;
+}
+.directivo-access h3,
+.directivo-access p {
+  margin: 0;
+}
+.directivo-access h3 {
+  font-size: 0.95rem;
+}
+.directivo-access p {
+  max-width: 46rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+@media (max-width: 680px) {
+  .directivo-access .ui-button {
+    width: 100%;
+  }
+}

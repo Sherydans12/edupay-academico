@@ -1079,6 +1079,15 @@ describe.runIf(testDatabaseUrl)(
         courses: { draft: 0, active: 2, archived: 1 },
         activeEnrollments: 1,
         sourceManagedActiveEnrollments: 0,
+        paymentConfirmation: {
+          confirmed: 0,
+          pendingPayment: 0,
+          paymentReview: 0,
+          unset: 1,
+        },
+        activeTeachers: 0,
+        identificationPendingStudents: 0,
+        inconsistentEnrollments: 0,
       });
 
       const next = await post(admin, '/api/v1/academic-years', {

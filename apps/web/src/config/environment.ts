@@ -22,9 +22,31 @@ const clientEnvironmentSchema = z
         },
       )
       .transform((value) => value.replace(/\/$/, '')),
+    /**
+     * Optional public link of the executive panel (ADR-0030 §6.A). An empty
+     * value counts as not configured; only http(s) links are accepted, so the
+     * value can never become a `javascript:` URL in an anchor.
+     */
+    NEXT_PUBLIC_EXECUTIVE_PANEL_URL: z
+      .string()
+      .trim()
+      .transform((value) => (value === '' ? undefined : value))
+      .pipe(z.url({ protocol: /^https?$/ }).optional())
+      .optional(),
   })
   .superRefine((environment, context) => {
     if (environment.NODE_ENV !== 'production') return;
+
+    if (
+      environment.NEXT_PUBLIC_EXECUTIVE_PANEL_URL &&
+      new URL(environment.NEXT_PUBLIC_EXECUTIVE_PANEL_URL).protocol !== 'https:'
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'must use HTTPS in production',
+        path: ['NEXT_PUBLIC_EXECUTIVE_PANEL_URL'],
+      });
+    }
 
     for (const key of [
       'NEXT_PUBLIC_API_BASE_URL',
@@ -62,5 +84,7 @@ export function getClientEnvironment(): ClientEnvironment {
     NODE_ENV: process.env.NODE_ENV,
     NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,
     NEXT_PUBLIC_IDENTITY_BASE_URL: process.env.NEXT_PUBLIC_IDENTITY_BASE_URL,
+    NEXT_PUBLIC_EXECUTIVE_PANEL_URL:
+      process.env.NEXT_PUBLIC_EXECUTIVE_PANEL_URL,
   });
 }

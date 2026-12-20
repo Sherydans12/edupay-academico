@@ -17,6 +17,7 @@ import {
   type FormEvent,
 } from 'react';
 import type { AcademicApiClient } from '@/api/academic-client';
+import { DirectivoAccountProvisioning } from '@/components/directivo-account-provisioning';
 import {
   AccountProvisioning,
   type AccountProvisioningActions,
@@ -879,6 +880,7 @@ export function PeopleView({
 
   return (
     <div className="academic-stack">
+      <DirectivoAccountProvisioning identityActions={identityActions} />
       <AdminTabList<'students' | 'teachers'>
         idPrefix="admin-people"
         label="Directorio de personas"

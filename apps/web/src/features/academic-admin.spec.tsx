@@ -238,6 +238,15 @@ function adminClient(
       courses: { draft: 0, active: 12, archived: 1 },
       activeEnrollments: 242,
       sourceManagedActiveEnrollments: 241,
+      paymentConfirmation: {
+        confirmed: 200,
+        pendingPayment: 20,
+        paymentReview: 2,
+        unset: 20,
+      },
+      activeTeachers: 18,
+      identificationPendingStudents: 3,
+      inconsistentEnrollments: 0,
     })),
     copyAcademicYearCourses: vi.fn(
       async (

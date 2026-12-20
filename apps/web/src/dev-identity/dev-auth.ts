@@ -49,9 +49,9 @@ export interface DevUserAccount {
   readonly username: string;
   readonly email: string;
   readonly displayName: string;
-  readonly role: 'TENANT_ADMIN' | 'TEACHER' | 'STUDENT';
+  readonly role: 'TENANT_ADMIN' | 'DIRECTIVO' | 'TEACHER' | 'STUDENT';
   readonly roleLabel: string;
-  readonly workspace: 'tenant-admin' | 'teacher' | 'student';
+  readonly workspace: 'tenant-admin' | 'directivo' | 'teacher' | 'student';
   readonly membershipId: string;
   readonly tenantId: string;
   readonly tenantHandle: string;
@@ -72,6 +72,19 @@ export const DEV_ACCOUNTS: Record<string, DevUserAccount> = {
     roleLabel: 'Administración académica',
     workspace: 'tenant-admin',
     membershipId: 'demo-membership-admin',
+    tenantId: CANONICAL_DEV_TENANT_ID,
+    tenantHandle: CANONICAL_DEV_TENANT_HANDLE,
+    tenantDisplayName: CANONICAL_DEV_TENANT_NAME,
+  },
+  directivo: {
+    id: 'demo-user-directivo',
+    username: 'directivo',
+    email: 'directivo@edupay.local',
+    displayName: 'Elena Ortiz',
+    role: 'DIRECTIVO',
+    roleLabel: 'Dirección',
+    workspace: 'directivo',
+    membershipId: 'demo-membership-directivo',
     tenantId: CANONICAL_DEV_TENANT_ID,
     tenantHandle: CANONICAL_DEV_TENANT_HANDLE,
     tenantDisplayName: CANONICAL_DEV_TENANT_NAME,

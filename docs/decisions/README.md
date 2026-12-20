@@ -35,6 +35,7 @@ These records capture major architectural choices from the brief and architectur
 | [0027](ADR-0027-course-rollover-preparation.md) | Next-year roster preparation | Approved scope (2026-11-27). Saved drafts and explicit next-year preparation preserve the current year. |
 | [0028](ADR-0028-enrollment-payment-confirmation.md) | Matrícula confirmada por pago | Decisión del operador del 27 de noviembre de 2026. La habilitación se configura por colegio y año. |
 | [0029](ADR-0029-provisional-student-intake.md) | Incorporación provisional de alumnos | Decisión del operador del 28 de noviembre de 2026. Académico espera el RUN o IPE para proyectar la ficha a BL-002. |
+| [0030](ADR-0030-directivo-read-capability-and-executive-contracts.md) | Capability `ReadAcademicStructure`, `academicReadScope()` y contratos de lectura para el Panel de Dirección | Aceptado (2026-12-17); implementado en la rama `codex/panel-direccion-academico` (2026-12-18), sin desplegar. |
 
 ## ADR workflow
 
