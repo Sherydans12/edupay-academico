@@ -54,6 +54,9 @@ aceptados mantienen autoridad sobre arquitectura y seguridad.
   moves the sync v1 records to Académico with a one-time, dry-run-first command
   so the annual promotion can move them; its
   [procedure](operations/edupay-authority-transfer.md) is prepared, not run.
+- [Conciliación del RUN desde Pagos](operations/national-id-reconciliation.md)
+  loads the RUN that Pagos holds for linked students (ADR-0024 point 5.2) with a
+  dry-run-first command; prepared, not run.
 - [Administración académica por tarea](design/academic-admin-by-task.md)
   records the 2026-11-16 organization of the administration console (Inicio,
   Cursos, Matrículas, Personas) around the year in context.

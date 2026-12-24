@@ -127,6 +127,8 @@ Por etapas y sin migración automática:
    necesitan su identificador. La opción candidata es una conciliación
    controlada desde BL por `integrationId`, con ensayo (`dryRun`), reporte de
    conflictos y autorización específica. No se hace por nombre.
+   Implementada el 2026-11-20 como carga única por id canónico y referencia
+   legada: [conciliación del RUN](../operations/national-id-reconciliation.md).
 3. El retiro de la autoridad del sync v1 (pasar fichas `EDUPAY` a autoridad
    académica) es un cambio de ownership aparte, con ensayo y plan de reversa,
    requisito para que el avance anual pueda mover esos rosters.
